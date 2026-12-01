@@ -133,7 +133,7 @@ on('regForm', 'onsubmit', async e => {
     const d = await api('/api/register', { method: 'POST', body: JSON.stringify({
       name: $('rName').value, email: $('rEmail').value, password: $('rPass').value,
       phone: $('rPhone').value, mobile: $('rMobile').value,
-      picture: $('rPhotoFile').files[0] ? $('rPhotoFile').files[0].name : '',
+      picture: '',
       photo_mode: mode, group_name: $('rGroupName').value,
       photo_data: '',
     }) });
