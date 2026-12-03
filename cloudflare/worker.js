@@ -222,6 +222,7 @@ const MIGRATIONS = [
   'ALTER TABLE payments ADD COLUMN refund_reason TEXT',
   /* Auto-release: day-1/day-5 reminders, then release on day 7. */
   'ALTER TABLE tuition_requests ADD COLUMN auto_released INTEGER DEFAULT 0',
+  'ALTER TABLE tuition_requests ADD COLUMN reminded_10 INTEGER DEFAULT 0',
   'ALTER TABLE tuition_requests ADD COLUMN resolve_reminded1 INTEGER DEFAULT 0',
   'ALTER TABLE tuition_requests ADD COLUMN resolve_reminded5 INTEGER DEFAULT 0',
 ];
@@ -437,7 +438,7 @@ function sessionEndMs(r) {
   if (!r.class_start) return null;
   const start = Date.parse(r.class_start);
   if (isNaN(start)) return null;
-  const mins = (Number(r.hours) || 1) * 60 + 30 + (r.extension_status === 'Approved' ? (Number(r.extension_minutes) || 0) : 0);
+  const mins = (Number(r.hours) || 1) * 60 + (r.extension_status === 'Approved' ? (Number(r.extension_minutes) || 0) : 0);
   return start + mins * 60000;
 }
 
@@ -506,6 +507,27 @@ async function sweepAutoRelease(db) {
   }
 }
 
+/* 10-minutes-before reminder: when a confirmed class is about to start,
+   both the student and the teacher get one notification (and email when
+   the mail binding exists) saying the class link opens now. Runs lazily
+   on dashboard loads, like the other sweeps. */
+async function sweepRemindSoon(db, env) {
+  const rows = (await db.prepare("SELECT * FROM tuition_requests WHERE status IN ('Confirm','Ongoing') AND class_start IS NOT NULL AND COALESCE(reminded_10,0)=0 ORDER BY id ASC LIMIT 50").all()).results;
+  const now = Date.now();
+  for (const r of rows) {
+    const start = Date.parse(r.class_start);
+    if (isNaN(start)) continue;
+    if (now >= start - 10 * 60000 && now <= start + 5 * 60000) {
+      await db.prepare('UPDATE tuition_requests SET reminded_10=1 WHERE gid=?').bind(r.gid).run();
+      const text = '🔔 Your ' + r.subject + ' class starts in 10 minutes — the class link is open now. Join from your dashboard.';
+      await notify(db, r.student_id, text, r.gid);
+      await notify(db, r.teacher_id, text, r.gid);
+      await mailTo(db, r.student_id, 'microedu class in 10 minutes', text, env);
+      await mailTo(db, r.teacher_id, 'microedu class in 10 minutes', text, env);
+    }
+  }
+}
+
 async function sweepStale(db) {
   const stale = (await db.prepare(`SELECT r.* FROM tuition_requests r
     WHERE r.status='Pending' AND r.created_at < datetime('now','-7 days')
@@ -544,16 +566,17 @@ async function deleteSiblingsFinal(db, r) {
     .bind(r.student_id, r.subject, r.topic, r.gid).run();
 }
 
-/* Join window: opens 15 minutes before the booked start, closes at
-   start + booked hours + 30 minutes grace (+ approved extension minutes).
+/* Join window: opens 10 minutes before the booked start, closes exactly
+   when the booked time limit finishes (start + booked hours + approved
+   extension minutes) — the session ends automatically at the limit.
    Bookings without a class_start (older ones) have no window check. */
 function joinWindow(r) {
   if (!r.class_start) return { ok: true };
   const start = Date.parse(r.class_start);
   if (isNaN(start)) return { ok: true };
   const now = Date.now();
-  const open = start - 15 * 60000;
-  const mins = (Number(r.hours) || 1) * 60 + 30 + (r.extension_status === 'Approved' ? (Number(r.extension_minutes) || 0) : 0);
+  const open = start - 10 * 60000;
+  const mins = (Number(r.hours) || 1) * 60 + (r.extension_status === 'Approved' ? (Number(r.extension_minutes) || 0) : 0);
   const close = start + mins * 60000;
   if (now < open) return { ok: false, reason: 'too_early' };
   if (now > close) return { ok: false, reason: 'ended' };
@@ -735,6 +758,7 @@ const routes = {
     const photoMode = ['personal', 'group', 'anonymous'].includes(b.photo_mode) ? b.photo_mode : (me.photo_mode || 'personal');
     let photoData = me.photo_data || null;
     if (photoMode === 'anonymous') photoData = null;
+    else if (b.photo_data === '') photoData = null;
     else if (typeof b.photo_data === 'string' && b.photo_data.startsWith('data:image/') && b.photo_data.length <= 500000) photoData = b.photo_data;
     await db.prepare('UPDATE registered_people SET name=?,phone=?,mobile=?,photo_data=?,photo_mode=?,group_name=? WHERE id=?')
       .bind(name, b.phone !== undefined ? (b.phone || null) : me.phone, b.mobile !== undefined ? (b.mobile || null) : me.mobile, photoData, photoMode, photoMode === 'group' ? (b.group_name || null) : null, me.id).run();
@@ -1004,7 +1028,7 @@ const routes = {
       if (!pay || !pay.verified) return send({ error: 'Payment not verified yet — the student pays by bKash first and microedu verifies it' }, 403);
     }
     const w = joinWindow(r);
-    if (!w.ok) return send({ error: w.reason === 'too_early' ? 'Too early \u2014 the class opens 15 minutes before its booked time' : 'This class time is over \u2014 ask microedu for an extension', reason: w.reason }, 403);
+    if (!w.ok) return send({ error: w.reason === 'too_early' ? 'Too early \u2014 the class link opens 10 minutes before class time' : 'This class time is over \u2014 ask microedu for an extension', reason: w.reason }, 403);
     return send({ class_link: r.class_link, closes_at: w.closes_at || null }, 200);
   },
 
@@ -1247,10 +1271,11 @@ const routes = {
     return send({ balance_minutes: await timeBalance(db, me.id), entries }, 200);
   },
 
-  'GET /api/my-requests': async (request, db) => {
+  'GET /api/my-requests': async (request, db, env) => {
     const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
     await sweepStale(db);
     await sweepAutoRelease(db);
+    await sweepRemindSoon(db, env);
     const enrich = async rows => {
       const out = [];
       for (const r of rows) {

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Classroom — microedu.com</title>
+<meta name="description" content="microedu.com classroom — your live 1-to-1 class runs right here in the browser.">
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0e7c86">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="microedu">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="/" aria-label="microedu.com home">
+      <img src="/logo.svg" alt="" class="brand-mark">
+      <span class="brand-name">micro<span class="b-teal">edu</span><span class="b-orange">.com</span></span>
+    </a>
+    <div class="top-actions">
+      <a class="btn btn-ghost btn-sm" href="dashboard" data-i18n="navDashboard">Dashboard</a>
+    </div>
+  </div>
+</header>
+
+<main class="cr-wrap" id="classroomMain">
+  <div class="cr-head">
+    <h2 id="crTitle">🎥 <span data-i18n="crTitle">Your class</span></h2>
+    <span id="crTimer"></span>
+  </div>
+  <div id="crBody"><p class="muted" data-i18n="crLoading">Opening your classroom…</p></div>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

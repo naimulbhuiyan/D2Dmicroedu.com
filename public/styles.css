@@ -487,3 +487,42 @@ html, body { overflow-x: hidden; overflow-x: clip; }
   .lang-switch button { min-height: 40px; }
   .install-bar { flex-wrap: wrap; }
 }
+
+/* ---------- password show/hide eye ---------- */
+.pw-wrap { position: relative; display: block; }
+.pw-wrap input { padding-right: 48px; }
+.pw-eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: none; border: 0; font-size: 19px; line-height: 1; cursor: pointer; padding: 10px; }
+
+/* ---------- request card status colours ---------- */
+.req-card { border-left: 5px solid var(--border); }
+.req-card.st-action { border-left-color: var(--orange); background: #fffaf3; }
+.req-card.st-live { border-left-color: var(--teal); background: #f2fbfa; }
+.req-card.st-done { border-left-color: #22a06b; background: #f3fbf6; }
+.req-card.st-cancel { border-left-color: #d0d5dd; background: #fafafa; opacity: .9; }
+
+/* ---------- per-request workflow timeline ---------- */
+.wf { margin: 10px 0 4px; border-top: 1px dashed var(--border); padding-top: 8px; display: grid; gap: 3px; }
+.wf-step { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; color: var(--muted); }
+.wf-dot { flex: none; width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; border: 1.5px solid var(--border); background: #fff; transform: translateY(3px); }
+.wf-step.done { color: var(--ink); }
+.wf-step.done .wf-dot { background: var(--teal); border-color: var(--teal); color: #fff; }
+.wf-step.now { color: var(--ink); font-weight: 700; }
+.wf-step.now .wf-dot { border-color: var(--orange); color: var(--orange); }
+.wf-step.bad { color: #b42318; }
+.wf-step.bad .wf-dot { border-color: #fda29b; color: #b42318; }
+.wf-sub { margin-left: auto; text-align: right; font-size: 12.5px; color: var(--muted); font-weight: 600; overflow-wrap: anywhere; }
+.wf-final { margin-top: 4px; font-weight: 800; color: #b42318; font-size: 13.5px; }
+
+/* ---------- profile picture settings ---------- */
+.photo-box { display: flex; gap: 14px; align-items: flex-start; margin: 6px 0 4px; }
+.photo-box .muted { margin-top: 8px; }
+
+/* ---------- in-browser classroom ---------- */
+.cr-wrap { max-width: 960px; margin: 0 auto; padding: 18px 16px 40px; }
+.cr-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.cr-head h2 { margin: 6px 0; font-size: 21px; }
+#crTimer { margin-left: auto; font-size: 15px; color: var(--teal-dark); }
+#crFrame { width: 100%; height: min(72vh, 640px); border: 0; border-radius: 14px; background: #111; display: block; }
+.cr-end { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 18px; margin-top: 10px; }
+.cr-end textarea { width: 100%; }
+@media (max-width: 640px) { #crFrame { height: 62vh; } .cr-head h2 { font-size: 18px; } }

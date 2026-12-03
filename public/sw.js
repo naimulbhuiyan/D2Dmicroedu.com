@@ -2,7 +2,7 @@
    Strategy: API calls always go to the network (live data, never
    cached); pages are network-first with a cached fallback so the app
    still opens offline; static assets are stale-while-revalidate. */
-const CACHE = 'microedu-v3';
+const CACHE = 'microedu-v4';
 const SHELL = [
   '/', '/help', '/dashboard', '/register', '/teachers', '/plans',
   '/faq', '/activity', '/styles.css', '/app.js', '/manifest.json',

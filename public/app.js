@@ -19,7 +19,7 @@ const initials = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => 
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, ...opts });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || 'Request failed');
+  if (!r.ok) { const err = new Error(d.error || 'Request failed'); err.data = d; err.status = r.status; throw err; }
   return d;
 }
 function msg(el, text, ok = true) { el.textContent = text; el.className = 'msg ' + (ok ? 'ok' : 'err'); }
@@ -320,6 +320,59 @@ async function loadExtensions() {
   } catch (e) { /* not the admin */ }
 }
 window.approveExt = async gid => { try { await api('/api/requests/extend/approve', { method: 'POST', body: JSON.stringify({ gid }) }); loadExtensions(); loadMine(); } catch (e) { alert(e.message); } };
+/* ---------- profile picture: add / change / remove ----------
+   The picture is shrunk in the browser to at most 256px before saving,
+   so uploads stay small. Anonymous mode hides it everywhere. */
+function wirePhoto(p) {
+  const prev = $('photoPreview'); if (!prev) return;
+  prev.innerHTML = avatarHtml(p, true);
+  const rm = $('photoRemoveBtn'); if (rm) rm.classList.toggle('hidden', !p.photo_data);
+  const file = $('photoFile'), pick = $('photoPickBtn');
+  if (pick && !pick.dataset.wired) {
+    pick.dataset.wired = '1';
+    pick.onclick = () => file && file.click();
+    file.onchange = async () => {
+      const f = file.files && file.files[0]; if (!f) return;
+      try {
+        const dataUrl = await shrinkPhoto(f);
+        const d = await api('/api/me/update', { method: 'POST', body: JSON.stringify({ photo_data: dataUrl }) });
+        msg($('photoMsg'), L({ en: 'Picture saved ✓', bn: 'ছবি সংরক্ষিত হয়েছে ✓' }), true);
+        showProfile(d.person, d.cv);
+        const chipAv = document.querySelector('.user-chip .avatar'); if (chipAv) chipAv.outerHTML = avatarHtml(d.person);
+      } catch (e) { msg($('photoMsg'), e.message, false); }
+      file.value = '';
+    };
+    rm.onclick = async () => {
+      try {
+        const d = await api('/api/me/update', { method: 'POST', body: JSON.stringify({ photo_data: '' }) });
+        msg($('photoMsg'), L({ en: 'Picture removed', bn: 'ছবি সরানো হয়েছে' }), true);
+        showProfile(d.person, d.cv);
+        const chipAv = document.querySelector('.user-chip .avatar'); if (chipAv) chipAv.outerHTML = avatarHtml(d.person);
+      } catch (e) { msg($('photoMsg'), e.message, false); }
+    };
+  }
+}
+function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onerror = reject;
+    r.onload = () => {
+      const img = new Image();
+      img.onerror = reject;
+      img.onload = () => {
+        const scale = Math.min(1, 256 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * scale));
+        c.height = Math.max(1, Math.round(img.height * scale));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = r.result;
+    };
+    r.readAsDataURL(file);
+  });
+}
+
 function showProfile(p, cv) {
   if (!p || !$('profileBox')) return;
   $('profileBox').classList.remove('hidden');
@@ -329,6 +382,7 @@ function showProfile(p, cv) {
   hideEl('dashMain', false);
   const sf = $('signForm'); if (sf) sf.classList.add('hidden');
   prefillDetailsForm(p);
+  wirePhoto(p);
   fillPlans();
   if (p.id === 1) { hideEl('adminCard', false); loadExtensions(); loadPwResets(); loadVerify(); loadSubscribers(); }
   const isTeacher = !!(cv && Number(cv.teacher_ready || 0));
@@ -647,10 +701,40 @@ function timeUntil(s) {
   parts.push((m % 60) + 'm');
   return past ? parts.join(' ') + ' ago' : 'in ' + parts.join(' ');
 }
-function tracker(r) {
-  const steps = ['Pending', 'Confirm', 'Ongoing', 'Done'];
-  const cur = steps.indexOf(r.status);
-  return `<span class="tracker">${steps.map((s, i) => `<b class="${i <= cur ? 'on' : ''}">${s}</b>`).join('')}</span>`;
+/* Full per-request workflow, shown under every request card — the
+   student's card and the teacher's received-request card both carry
+   the whole journey with the current step marked. */
+function workflowHtml(r, mine) {
+  const T = mine === 'teacher';
+  const isMoney = r.pay_with !== 'time' && Number(r.amount_bdt) > 0;
+  const isTime = r.pay_with === 'time';
+  const start = r.class_start ? Date.parse(r.class_start) : NaN;
+  const extMin = r.extension_status === 'Approved' ? (Number(r.extension_minutes) || 0) : 0;
+  const end = isNaN(start) ? NaN : start + ((Number(r.hours) || 1) * 60 + extMin) * 60000;
+  const open = isNaN(start) ? NaN : start - 10 * 60000;
+  const now = Date.now();
+  const cancelled = r.status === 'Cancelled';
+  const refunded = cancelled && r.escrow_status === 'Refunded';
+  const done = r.status === 'Done';
+  const accepted = r.teacher_response === 'Accepted' || ['Confirm', 'Ongoing', 'Done'].includes(r.status);
+  const declined = r.teacher_response === 'Declined';
+  const verified = isMoney ? !!Number(r.verified) : ['Confirm', 'Ongoing', 'Done'].includes(r.status);
+  const inWindow = !isNaN(start) && now >= open && now <= end && ['Confirm', 'Ongoing'].includes(r.status);
+  const ended = sessionEnded(r);
+  const fmtT = ts => isNaN(ts) ? '' : new Date(ts).toLocaleString(curLang() === 'bn' ? 'bn-BD' : 'en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  const steps = [];
+  steps.push({ label: T ? L({ en: 'Request received', bn: 'রিকোয়েস্ট পেয়েছেন' }) : L({ en: 'Request sent', bn: 'রিকোয়েস্ট পাঠানো' }), sub: fmtWhen(r.created_at), st: 'done' });
+  steps.push({ label: T ? L({ en: 'You accept', bn: 'আপনি রাজি হন' }) : L({ en: 'Teacher accepts', bn: 'শিক্ষক রাজি হন' }), sub: declined ? L({ en: 'Declined', bn: 'প্রত্যাখ্যান' }) : '', st: accepted ? 'done' : declined ? 'bad' : cancelled ? 'todo' : 'now' });
+  if (isMoney) steps.push({ label: T ? L({ en: 'Student pays (bKash)', bn: 'ছাত্র পেমেন্ট করেন (bKash)' }) : L({ en: 'Pay by bKash', bn: 'bKash-এ পেমেন্ট' }), sub: r.trxid ? 'TrxID ' + r.trxid : '', st: r.trxid ? 'done' : accepted && !cancelled ? 'now' : 'todo' });
+  else if (isTime) steps.push({ label: L({ en: 'Pay with time bank', bn: 'টাইম ব্যাংক দিয়ে পেমেন্ট' }), sub: '', st: verified ? 'done' : accepted && !cancelled ? 'now' : 'todo' });
+  else steps.push({ label: L({ en: 'Free class', bn: 'ফ্রি ক্লাস' }), sub: '', st: verified ? 'done' : accepted && !cancelled ? 'now' : 'todo' });
+  steps.push({ label: L({ en: 'microedu confirms', bn: 'microedu নিশ্চিত করে' }), sub: isMoney ? (verified ? L({ en: 'Payment verified', bn: 'পেমেন্ট যাচাই হয়েছে' }) : r.trxid ? L({ en: 'Verifying…', bn: 'যাচাই চলছে…' }) : '') : '', st: verified ? 'done' : isMoney && r.trxid ? 'now' : 'todo' });
+  steps.push({ label: L({ en: 'Class link opens', bn: 'ক্লাস লিংক খোলে' }), sub: fmtT(open), st: done || ended || inWindow ? 'done' : verified && !cancelled ? 'now' : 'todo' });
+  steps.push({ label: L({ en: 'Class session', bn: 'ক্লাস সেশন' }), sub: isNaN(start) ? '' : fmtT(start) + ' → ' + fmtT(end), st: done || ended ? 'done' : inWindow ? 'now' : 'todo' });
+  steps.push({ label: T ? L({ en: 'Student marks Done / refund', bn: 'ছাত্র Done / ফেরত চিহ্নিত করেন' }) : L({ en: 'Mark Done / refund', bn: 'Done / ফেরত চিহ্নিত করুন' }), sub: refunded ? L({ en: 'Refunded', bn: 'ফেরত হয়েছে' }) : '', st: done ? 'done' : refunded ? 'bad' : ended ? 'now' : 'todo' });
+  steps.push({ label: T ? L({ en: 'You are paid', bn: 'আপনি পেমেন্ট পান' }) : L({ en: 'Teacher is paid', bn: 'শিক্ষক পেমেন্ট পান' }), sub: done ? (isMoney ? 'BDT ' + r.amount_bdt : isTime ? L({ en: 'Time credited', bn: 'সময় জমা হয়েছে' }) : L({ en: 'Time credit earned', bn: 'টাইম ক্রেডিট পেয়েছেন' })) : '', st: done ? 'done' : refunded ? 'bad' : 'todo' });
+  const final = cancelled ? `<div class="wf-final">${refunded ? L({ en: 'Refunded in full', bn: 'সম্পূর্ণ ফেরত' }) : L({ en: 'Cancelled', bn: 'বাতিল হয়েছে' })}${r.refund_reason ? ' — ' + esc(r.refund_reason) : ''}</div>` : '';
+  return `<div class="wf">${steps.map(s => `<div class="wf-step ${s.st}"><span class="wf-dot">${s.st === 'done' ? '✓' : s.st === 'bad' ? '✕' : s.st === 'now' ? '●' : '○'}</span><span class="wf-lab">${s.label}</span>${s.sub ? `<span class="wf-sub">${esc(s.sub)}</span>` : ''}</div>`).join('')}${final}</div>`;
 }
 /* ---------- dashboard activity flow: the member's live service as a
    6-step flow, shown only while an active service exists for this view.
@@ -957,7 +1041,10 @@ function renderMine(d) {
       const sent = r.created_at ? `<br>🕐 Sent: ${esc(fmtWhen(r.created_at))}` : '';
       const when = (r.class_start ? `<br>🗓️ Class: ${esc(new Date(r.class_start).toLocaleString())} · <b>${esc(timeUntil(r.class_start))}</b>` : '') + (r.available_time ? `<br>🕒 Available: ${esc(r.available_time)}` : '');
       const ext = r.extension_status === 'Requested' ? '<p class="muted">⏳ Extension requested — waiting for microedu</p>' : r.extension_status === 'Approved' ? `<p class="muted">✅ Extra ${r.extension_minutes} min approved by microedu</p>` : '';
-      return `<div class="req-card" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}</p>${tracker(r)}${respLine}${holdLine}<p>${escrowLine(r)}</p>${resolveLine}${ext}${payBox}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}${refundBox}</div>`;
+      const grp = mine === 'teacher' ? teacherGroup(r) : studentGroup(r);
+      const liveNow = (r.status === 'Ongoing' || r.status === 'Confirm') && r.class_start && !sessionEnded(r) && Date.now() >= Date.parse(r.class_start) - 10 * 60000;
+      const cardCls = r.status === 'Cancelled' ? 'st-cancel' : r.status === 'Done' ? 'st-done' : grp === 0 ? 'st-action' : liveNow ? 'st-live' : 'st-wait';
+      return `<div class="req-card ${cardCls}" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}</p>${workflowHtml(r, mine)}${respLine}${holdLine}<p>${escrowLine(r)}</p>${resolveLine}${ext}${payBox}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}${refundBox}</div>`;
     };
     const studentEmpty = `<div class="empty-cta"><p>🎓 <b>${L({ en: 'No classes yet.', bn: 'এখনো কোনো ক্লাস নেই।' })}</b> ${L({ en: 'Tell us what you need help with — microedu will suggest the right teacher for you.', bn: 'কীসে সাহায্য দরকার বলুন — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করবে।' })}</p><p><a class="btn btn-primary" href="help">${L({ en: 'Find a teacher →', bn: 'শিক্ষক খুঁজুন →' })}</a></p></div>`;
     const teacherEmpty = `<div class="empty-cta"><p>📩 <b>${L({ en: 'No requests yet.', bn: 'এখনো কোনো রিকোয়েস্ট নেই।' })}</b> ${L({ en: 'Students find you through I Need Help — complete subjects and level help you appear in their suggestions.', bn: 'ছাত্ররা I Need Help দিয়ে আপনাকে খুঁজে পান — বিষয় ও লেভেল সম্পূর্ণ থাকলে সাজেশনে আসবেন।' })}</p><p><button class="btn btn-primary" type="button" onclick="editTeacherProfile()">${L({ en: 'Check my teacher profile', bn: 'আমার শিক্ষক প্রোফাইল দেখুন' })}</button></p></div>`;
@@ -1108,7 +1195,7 @@ window.verifyPay = async (gid, ok) => {
   cardBusy(gid);
   try { await api('/api/payments/verify', { method: 'POST', body: JSON.stringify({ gid, ok }) }); loadVerify(); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); }
 };
-window.joinClass = async gid => { cardBusy(gid); try { const d = await api('/api/requests/join', { method: 'POST', body: JSON.stringify({ gid }) }); window.open(d.class_link, '_blank'); cardBusy(gid, false); } catch (e) { cardBusy(gid, false); alert(e.message); } };
+window.joinClass = gid => { location.href = 'classroom?gid=' + encodeURIComponent(gid); };
 window.extendReq = async gid => { cardBusy(gid); try { await api('/api/requests/extend', { method: 'POST', body: JSON.stringify({ gid, minutes: 30 }) }); alert('Extension requested — microedu will approve it.'); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
 window.toggleRefund = gid => { const b = $('refund-box-' + gid); if (b) { b.classList.toggle('hidden'); const i = $('refund-reason-' + gid); if (i && !b.classList.contains('hidden')) i.focus(); } };
 window.submitRefund = async gid => {
@@ -1250,7 +1337,101 @@ async function updateHeaderUser() {
     refreshBellBadge();
   } catch (e) { /* stale token: leave the default bar */ }
 }
-function loadAll() { loadTeachers(); loadPeople(); loadStats(); loadMine(); restoreSession(); updateHeaderUser(); loadBranches(); restoreHelpDraft(); initHelpParams(); }
+function loadAll() { loadTeachers(); loadPeople(); loadStats(); loadMine(); restoreSession(); updateHeaderUser(); loadBranches(); restoreHelpDraft(); initHelpParams(); addPasswordToggles(); initClassroom(); }
+
+/* ---------- password show/hide eye on every password field ---------- */
+function addPasswordToggles() {
+  document.querySelectorAll('input[type="password"]').forEach(inp => {
+    if (inp.dataset.pwDone) return;
+    inp.dataset.pwDone = '1';
+    const wrap = document.createElement('span');
+    wrap.className = 'pw-wrap';
+    inp.parentNode.insertBefore(wrap, inp);
+    wrap.appendChild(inp);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pw-eye';
+    btn.textContent = '👁️';
+    btn.setAttribute('aria-label', 'Show password');
+    btn.title = 'Show / hide password';
+    btn.onclick = () => {
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      btn.textContent = show ? '🙈' : '👁️';
+      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      inp.focus();
+    };
+    wrap.appendChild(btn);
+  });
+}
+
+/* ---------- in-browser classroom: the Jitsi room opens inside
+   microedu itself (no app install, no external tab needed). The link
+   opens 10 minutes before class; when the booked time ends the room
+   closes here and the student is asked to mark Done or refund. --- */
+async function initClassroom() {
+  const box = $('classroomMain'); if (!box) return;
+  const gid = new URLSearchParams(location.search).get('gid') || '';
+  const set = (id, html) => { const el = $(id); if (el) el.innerHTML = html; };
+  if (!token) { set('crBody', `<p>${L({ en: 'Please sign in first, then open your class from the dashboard.', bn: 'আগে সাইন ইন করুন, তারপর ড্যাশবোর্ড থেকে ক্লাস খুলুন।' })}</p><p><a class="btn btn-primary" href="dashboard">${L({ en: 'Go to dashboard', bn: 'ড্যাশবোর্ডে যান' })}</a></p>`); return; }
+  let mine = null, req = null;
+  try {
+    const d = await api('/api/my-requests');
+    req = (d.asStudent || []).find(r => r.gid === gid);
+    if (req) mine = 'student';
+    else { req = (d.asTeacher || []).find(r => r.gid === gid); if (req) mine = 'teacher'; }
+  } catch (e) { /* fall through to join error handling */ }
+  if (req) set('crTitle', `${esc(req.subject)} — ${esc(req.topic)} <small class="muted">GID: ${esc(req.gid)}</small>`);
+  const endedPanel = () => {
+    set('crTimer', '');
+    if (mine === 'student' && req && req.status !== 'Done' && req.status !== 'Cancelled') {
+      set('crBody', `<div class="cr-end"><h3>⏰ ${L({ en: 'Session finished', bn: 'সেশন শেষ হয়েছে' })}</h3><p>${L({ en: 'Your class time is over. Please mark it Done if the class went well — or ask for a refund with a reason.', bn: 'আপনার ক্লাসের সময় শেষ। ক্লাস ভালো হলে Done চিহ্নিত করুন — অথবা কারণসহ ফেরত চান।' })}</p><p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary" onclick="crDone('${esc(gid)}')">✔️ ${L({ en: 'Mark Done', bn: 'শেষ হয়েছে' })}</button><button class="btn btn-ghost" onclick="document.getElementById('crRefund').classList.toggle('hidden')">↩️ ${L({ en: 'Refund', bn: 'ফেরত' })}</button></p><div id="crRefund" class="hidden"><textarea id="crReason" rows="3" placeholder="${L({ en: 'Why do you want a refund? (required)', bn: 'কেন ফেরত চান? (আবশ্যক)' })}"></textarea><p><button class="btn btn-primary btn-sm" onclick="crRefundGo('${esc(gid)}')">${L({ en: 'Send refund request', bn: 'ফেরতের অনুরোধ পাঠান' })}</button></p></div><div class="msg" id="crMsg"></div></div>`);
+    } else {
+      set('crBody', `<div class="cr-end"><h3>⏰ ${L({ en: 'Session finished', bn: 'সেশন শেষ হয়েছে' })}</h3><p>${mine === 'teacher' ? L({ en: 'The class time is over. The student will now mark it Done or ask for a refund — you will be notified.', bn: 'ক্লাসের সময় শেষ। ছাত্র এখন Done চিহ্নিত করবেন বা ফেরত চাইবেন — আপনাকে জানানো হবে।' }) : L({ en: 'This session is closed.', bn: 'এই সেশন বন্ধ হয়ে গেছে।' })}</p><p><a class="btn btn-primary" href="dashboard">${L({ en: 'Back to dashboard', bn: 'ড্যাশবোর্ডে ফিরুন' })}</a></p></div>`);
+    }
+  };
+  let timer = null;
+  const startTimer = closesAt => {
+    const tick = () => {
+      const left = Date.parse(closesAt) - Date.now();
+      if (left <= 0) { clearInterval(timer); const f = $('crFrame'); if (f) f.remove(); endedPanel(); return; }
+      const m = Math.floor(left / 60000), s = Math.floor((left % 60000) / 1000);
+      set('crTimer', `⏳ ${L({ en: 'Class ends in', bn: 'ক্লাস শেষ হতে বাকি' })} <b>${m}:${String(s).padStart(2, '0')}</b>`);
+    };
+    tick(); timer = setInterval(tick, 1000);
+  };
+  const tryJoin = async () => {
+    try {
+      const d = await api('/api/requests/join', { method: 'POST', body: JSON.stringify({ gid }) });
+      const room = String(d.class_link || '').replace(/^https?:\/\/meet\.jit\.si\//, '');
+      const src = `https://meet.jit.si/${room}#config.disableDeepLinking=true&config.prejoinPageEnabled=false`;
+      set('crBody', `<iframe id="crFrame" src="${esc(src)}" allow="camera; microphone; fullscreen; display-capture; autoplay; clipboard-write" allowfullscreen></iframe><p class="muted">${L({ en: 'The class runs right here in your browser — no app to install. If camera or microphone does not start, allow permission when the browser asks.', bn: 'ক্লাস এখানেই ব্রাউজারে চলছে — কোনো অ্যাপ ইনস্টল করতে হবে না। ক্যামেরা বা মাইক্রোফোন না চললে ব্রাউজারের অনুমতি দিন।' })} <a href="${esc(src)}" target="_blank" rel="noopener">${L({ en: 'Open in a new tab instead', bn: 'নতুন ট্যাবে খুলুন' })}</a></p><p><a class="btn btn-ghost btn-sm" href="dashboard">${L({ en: 'Leave class (you can rejoin while time remains)', bn: 'ক্লাস ছাড়ুন (সময় থাকলে আবার যোগ দিতে পারবেন)' })}</a></p>`);
+      if (d.closes_at) startTimer(d.closes_at);
+    } catch (e) {
+      if (e.data && e.data.reason === 'too_early' && req && req.class_start) {
+        const openAt = Date.parse(req.class_start) - 10 * 60000;
+        set('crBody', `<p>🕙 ${L({ en: 'Your class link opens 10 minutes before class time, at', bn: 'আপনার ক্লাস লিংক ক্লাসের ১০ মিনিট আগে খুলবে,' })} <b>${esc(new Date(openAt).toLocaleString(curLang() === 'bn' ? 'bn-BD' : 'en-GB'))}</b>. ${L({ en: 'This page will join automatically.', bn: 'এই পেজ নিজে থেকে যোগ দেবে।' })}</p><p><a class="btn btn-ghost btn-sm" href="dashboard">${L({ en: 'Back to dashboard', bn: 'ড্যাশবোর্ডে ফিরুন' })}</a></p>`);
+        const wait = Math.max(1000, openAt - Date.now());
+        setTimeout(tryJoin, Math.min(wait, 2147483647));
+      } else if (e.data && e.data.reason === 'ended') {
+        endedPanel();
+      } else {
+        set('crBody', `<p>${esc(e.message)}</p><p><a class="btn btn-primary" href="dashboard">${L({ en: 'Back to dashboard', bn: 'ড্যাশবোর্ডে ফিরুন' })}</a></p>`);
+      }
+    }
+  };
+  tryJoin();
+}
+window.crDone = async gid => {
+  try { await api('/api/payments/confirm', { method: 'POST', body: JSON.stringify({ gid, status: 'Done' }) }); location.href = 'dashboard'; }
+  catch (e) { msg($('crMsg'), e.message, false); }
+};
+window.crRefundGo = async gid => {
+  const reason = ($('crReason') || {}).value || '';
+  if (reason.trim().length < 5) { msg($('crMsg'), L({ en: 'Please write the reason (at least a few words).', bn: 'কারণটি লিখুন (অন্তত কয়েকটি শব্দ)।' }), false); return; }
+  try { await api('/api/payments/refund', { method: 'POST', body: JSON.stringify({ gid, reason: reason.trim() }) }); location.href = 'dashboard'; }
+  catch (e) { msg($('crMsg'), e.message, false); }
+};
 /* "I Need Help" needs an identified member: without sign-in there is no
    way to know who is asking, so the help page sends the visitor to the
    sign-in page first and brings them back here after signing in. The
@@ -1320,9 +1501,9 @@ const BN = {
   subSubText: 'প্রতিটি সদস্যের জন্য একটি প্ল্যান তালিকা — একই অ্যাকাউন্টে শিখুন ও পড়ান। মেয়াদ বেছে নিন ১, ৩, ৬ বা ১২ মাস। স্ট্যাটাস শুরু হয় Pending দিয়ে — কনফার্ম করলেই সক্রিয়।',
   perMonth: '/মাস', popular: 'জনপ্রিয়',
   lblPlan: 'প্ল্যান', lblDuration: 'মেয়াদ (মাস)', subscribeBtn: 'সাবস্ক্রাইব করুন',
-  joinEyebrow: '— শিক্ষক হিসেবে যোগ দিন', joinTitle: 'যা জানেন তাই পড়ান।<br>আর <span class="u-line">আয়</span> করুন।',
-  joinSub: 'এক মিনিটে ফ্রি রেজিস্টার করুন, তারপর ড্যাশবোর্ড থেকে শিক্ষক প্রোফাইল সম্পূর্ণ করুন। নিজের রেট নিজে ঠিক করুন — ঘণ্টা হিসেবে, বিডিংয়ে, অথবা সম্পূর্ণ ফ্রি। ফ্রি পড়ালে সময়টা জমবে আপনার টাইম ব্যাংকে, অন্য শিক্ষকের কাছে শেখার জন্য।',
-  regTeacherBtn: 'শিক্ষক হিসেবে রেজিস্টার করুন →',
+  joinEyebrow: '— সবার জন্য একটি অ্যাকাউন্ট', joinTitle: 'যা জানেন তাই পড়ান।<br>আর <span class="u-line">আয়</span> করুন।',
+  joinSub: 'শুধু একটি রেজিস্ট্রেশন — আলাদা শিক্ষক সাইনআপ নেই। এক মিনিটে ফ্রি রেজিস্টার করুন এবং এখনই শেখা শুরু করুন। পড়াতেও চান? পরে ড্যাশবোর্ড থেকে শিক্ষক প্রোফাইল সম্পূর্ণ করে নিজের রেট নিজে ঠিক করুন — ঘণ্টা হিসেবে, বিডিংয়ে, অথবা সম্পূর্ণ ফ্রি। ফ্রি পড়ালে সময়টা জমবে আপনার টাইম ব্যাংকে, অন্য শিক্ষকের কাছে শেখার জন্য।',
+  regTeacherBtn: 'রেজিস্টার করুন →',
   regEyebrow: '— রেজিস্ট্রেশন', regTitle: 'এখনই <span class="u-line">রেজিস্টার</span> করুন।',
   regSub: 'শুধু নাম, ইমেইল আর ফোন — এক মিনিটে রেজিস্টার করে এখনই শেখা শুরু করুন। ছাত্র/শিক্ষক আলাদা নয়। পড়াতে চাইলে পরে ড্যাশবোর্ড থেকে শিক্ষক প্রোফাইল সম্পূর্ণ করুন।',
   photoQ: 'আপনি কীভাবে দেখাতে চান?',
@@ -1348,6 +1529,9 @@ const BN = {
   lblClassTime: 'ক্লাসের তারিখ ও সময়', joinNote: 'ক্লাসের লিংক লুকানো থাকে — আপনি ও আপনার শিক্ষক শুধু এই সময়ে Join Class বোতাম দিয়ে ঢুকতে পারবেন।',
   adminTitle: '🛡️ microedu অ্যাডমিন', adminExtTitle: '⏱️ সময় বাড়ানোর অনুরোধ',
   settingsTitle: '⚙️ সেটিংস — আমার তথ্য, পাসওয়ার্ড ও গোপনীয়তা',
+  photoTitle: '🖼️ আমার প্রোফাইল ছবি', photoPickBtn: 'ছবি যোগ / বদল করুন', photoRemoveBtn: 'ছবি সরান',
+  photoHint: 'আপনার ছবি শিক্ষক কার্ড ও প্রোফাইলে দেখা যাবে, যাতে ছাত্ররা আপনাকে চিনতে পারেন। বেনামি সদস্যদের ছবি কখনো দেখা যায় না।',
+  crTitle: 'আপনার ক্লাস', crLoading: 'আপনার ক্লাসরুম খুলছে…', navDashboard: 'ড্যাশবোর্ড',
   dualRoleNote: 'একটি অ্যাকাউন্ট — শিখুন ও পড়ান। এখানে যে কেউ শিক্ষার্থী বা শিক্ষক হতে পারেন; যেকোনো সময় বদলে নিন।',
   feedbackCardTitle: '💬 microedu-কে বলুন', feedbackCardNote: 'শেষ হওয়া ক্লাসের রেটিং উপরের কার্ড থেকেই দিন — অথবা যেকোনো বিষয়ে এখানে microedu-কে লিখুন। ক্লাসে সমস্যা? জানালে সম্পূর্ণ টাকা ফেরত পাবেন।', lblGidOpt: 'ক্লাস GID (ঐচ্ছিক)',
   lblEmailOrId: 'ইমেইল অথবা মেম্বার আইডি', phEmailOrId: 'you@example.com অথবা 5',
@@ -1385,7 +1569,7 @@ const BN = {
   actT6: 'শিক্ষককে জানানো হলো', actD6: 'বেল → ড্যাশবোর্ড “Requests to me” · রিকোয়েস্টে দেখা যায় কখন পাঠানো, ক্লাসের সময়, কতক্ষণ বাকি',
   actT7: 'শিক্ষক রাজি হলেন?', actD7: 'রাজি — অথবা না করলে শিক্ষার্থী অন্য শিক্ষক বেছে নেবেন',
   actT8: 'শিক্ষার্থী আগাম পেমেন্ট করলেন', actD8: 'bKash → TrxID জমা → microedu (অ্যাডমিন) যাচাই → টাকা জমা (Escrow HELD)',
-  actT9: 'নিরাপদ ক্লাস লিংক', actD9: 'Jitsi রুম · Join বাটন শুধু সেই শিক্ষার্থী ও শিক্ষকের জন্য · নির্ধারিত সময় + ৩০ মিনিট',
+  actT9: 'নিরাপদ ক্লাস লিংক', actD9: 'ক্লাস এখানেই ব্রাউজারে হয় — অ্যাপ ইনস্টল করতে হয় না · লিংক ক্লাসের ১০ মিনিট আগে খোলে · নির্ধারিত সময় শেষ হলে নিজে থেকে বন্ধ হয়',
   actT10: 'সেশন হলো', actD10: 'অডিও / ভিডিও লিংকে সরাসরি ১-টু-১ ক্লাস',
   actT11: 'শিক্ষার্থী Done চিহ্নিত করলেন', actD11: 'শিক্ষার্থী নিশ্চিত করলেন ক্লাস শেষ হয়েছে',
   actT12: 'জমা টাকা ছাড়া হলো', actD12: 'শিক্ষকের ওয়ালেটে টাকা গেল · ফ্রি ক্লাস হলে শিক্ষক টাইম ক্রেডিট পেলেন',

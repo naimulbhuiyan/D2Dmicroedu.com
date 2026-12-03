@@ -77,6 +77,17 @@
                member's classes, not on forms. -->
           <details class="settings-box">
             <summary data-i18n="settingsTitle">⚙️ Settings — my details, password &amp; privacy</summary>
+          <h3 class="cv-title" data-i18n="photoTitle">🖼️ My profile picture</h3>
+          <div class="photo-box">
+            <span id="photoPreview"></span>
+            <div>
+              <input type="file" id="photoFile" accept="image/*" class="hidden">
+              <button class="btn btn-ghost btn-sm" type="button" id="photoPickBtn" data-i18n="photoPickBtn">Add / change picture</button>
+              <button class="btn btn-ghost btn-sm hidden" type="button" id="photoRemoveBtn" data-i18n="photoRemoveBtn">Remove picture</button>
+              <p class="muted" data-i18n="photoHint">Your picture shows on your teacher card and profile, so students can recognise you. Anonymous members never show a picture.</p>
+            </div>
+          </div>
+          <div class="msg" id="photoMsg"></div>
           <h3 class="cv-title" data-i18n="editDetailsTitle">✏️ Edit my details</h3>
           <form id="detailsForm">
             <div class="row"><div><label data-i18n="lblFullNamePlain">Full name</label><input id="dName"></div>

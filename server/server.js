@@ -59,6 +59,7 @@ for (const sql of [
   'ALTER TABLE tuition_requests ADD COLUMN stale_warned INTEGER DEFAULT 0',
   'ALTER TABLE payments ADD COLUMN refund_reason TEXT',
   'ALTER TABLE tuition_requests ADD COLUMN auto_released INTEGER DEFAULT 0',
+  'ALTER TABLE tuition_requests ADD COLUMN reminded_10 INTEGER DEFAULT 0',
   'ALTER TABLE tuition_requests ADD COLUMN resolve_reminded1 INTEGER DEFAULT 0',
   'ALTER TABLE tuition_requests ADD COLUMN resolve_reminded5 INTEGER DEFAULT 0',
 ]) { try { db.exec(sql); } catch { /* column already exists */ } }
@@ -136,7 +137,7 @@ function sessionEndMs(r) {
   if (!r.class_start) return null;
   const start = Date.parse(r.class_start);
   if (isNaN(start)) return null;
-  const mins = (Number(r.hours)||1)*60 + 30 + (r.extension_status==='Approved' ? (Number(r.extension_minutes)||0) : 0);
+  const mins = (Number(r.hours)||1)*60 + (r.extension_status==='Approved' ? (Number(r.extension_minutes)||0) : 0);
   return start + mins*60000;
 }
 /* Settles a class as Done: status, teacher payout, escrow release,
@@ -191,6 +192,24 @@ function sweepAutoRelease() {
     }
   }
 }
+/* 10-minutes-before reminder (mirrors the Worker): one notification to
+   both sides when a confirmed class is about to start. */
+function sweepRemindSoon() {
+  const rows = db.prepare("SELECT * FROM tuition_requests WHERE status IN ('Confirm','Ongoing') AND class_start IS NOT NULL AND COALESCE(reminded_10,0)=0 ORDER BY id ASC LIMIT 50").all();
+  const now = Date.now();
+  for (const r of rows) {
+    const start = Date.parse(r.class_start);
+    if (isNaN(start)) continue;
+    if (now >= start - 10*60000 && now <= start + 5*60000) {
+      db.prepare('UPDATE tuition_requests SET reminded_10=1 WHERE gid=?').run(r.gid);
+      const text = '🔔 Your ' + r.subject + ' class starts in 10 minutes — the class link is open now. Join from your dashboard.';
+      notify(r.student_id, text, r.gid);
+      notify(r.teacher_id, text, r.gid);
+      mailTo(r.student_id, 'microedu class in 10 minutes', text);
+      mailTo(r.teacher_id, 'microedu class in 10 minutes', text);
+    }
+  }
+}
 function sweepStale() {
   const stale = db.prepare(`SELECT r.* FROM tuition_requests r
     WHERE r.status='Pending' AND r.created_at < datetime('now','-7 days')
@@ -227,15 +246,15 @@ function deleteSiblingsFinal(r) {
   db.prepare("DELETE FROM tuition_requests WHERE student_id=? AND subject=? AND topic=? AND gid<>? AND status='Pending'")
     .run(r.student_id, r.subject, r.topic, r.gid);
 }
-/* Join window: opens 15 min before the booked start, closes at start +
-   booked hours + 30 min grace (+ approved extension). No class_start = no check. */
+/* Join window: opens 10 min before the booked start, closes exactly when
+   the booked time limit finishes (+ approved extension). No class_start = no check. */
 function joinWindow(r) {
   if (!r.class_start) return {ok:true};
   const start = Date.parse(r.class_start);
   if (isNaN(start)) return {ok:true};
   const now = Date.now();
-  const open = start - 15*60000;
-  const mins = (Number(r.hours)||1)*60 + 30 + (r.extension_status==='Approved' ? (Number(r.extension_minutes)||0) : 0);
+  const open = start - 10*60000;
+  const mins = (Number(r.hours)||1)*60 + (r.extension_status==='Approved' ? (Number(r.extension_minutes)||0) : 0);
   const close = start + mins*60000;
   if (now < open) return {ok:false, reason:'too_early'};
   if (now > close) return {ok:false, reason:'ended'};
@@ -363,6 +382,7 @@ const routes = {
     const photoMode = ['personal','group','anonymous'].includes(b.photo_mode) ? b.photo_mode : (me.photo_mode||'personal');
     let photoData = me.photo_data || null;
     if (photoMode === 'anonymous') photoData = null;
+    else if (b.photo_data === '') photoData = null;
     else if (typeof b.photo_data === 'string' && b.photo_data.startsWith('data:image/') && b.photo_data.length <= 500000) photoData = b.photo_data;
     db.prepare('UPDATE registered_people SET name=?,phone=?,mobile=?,photo_data=?,photo_mode=?,group_name=? WHERE id=?')
       .run(name, b.phone !== undefined ? (b.phone||null) : me.phone, b.mobile !== undefined ? (b.mobile||null) : me.mobile, photoData, photoMode, photoMode === 'group' ? (b.group_name||null) : null, me.id);
@@ -573,7 +593,7 @@ const routes = {
       if (!pay || !pay.verified) return send(res,403,{error:'Payment not verified yet — the student pays by bKash first and microedu verifies it'});
     }
     const w = joinWindow(r);
-    if (!w.ok) return send(res,403,{error: w.reason==='too_early' ? 'Too early \u2014 the class opens 15 minutes before its booked time' : 'This class time is over \u2014 ask microedu for an extension', reason:w.reason});
+    if (!w.ok) return send(res,403,{error: w.reason==='too_early' ? 'Too early \u2014 the class link opens 10 minutes before class time' : 'This class time is over \u2014 ask microedu for an extension', reason:w.reason});
     send(res,200,{class_link:r.class_link, closes_at:w.closes_at||null});
   },
   /* Extra time: a participant asks, microedu (site owner, member #1) approves. */
@@ -779,7 +799,7 @@ const routes = {
   },
   'GET /api/my-requests': (req,res) => {
     const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
-    sweepStale(); sweepAutoRelease();
+    sweepStale(); sweepAutoRelease(); sweepRemindSoon();
     const enrich = rows => rows.map(r => { const pay = db.prepare('SELECT escrow_status, status, trxid, sender, verified, rejected FROM payments WHERE gid=? ORDER BY id DESC LIMIT 1').get(r.gid); const sn = db.prepare('SELECT name, photo_mode FROM registered_people WHERE id=?').get(r.student_id); const tn = db.prepare('SELECT name, photo_mode FROM registered_people WHERE id=?').get(r.teacher_id); const shownName = (row, pid, label) => (!row ? null : (row.photo_mode==='anonymous' && me.id!==pid && me.id!==1 ? label : row.name)); const fb = db.prepare('SELECT ranking, comment FROM feedback_evaluation WHERE person_id=? AND gid=? ORDER BY id DESC LIMIT 1').get(me.id, r.gid); return {...stripLink(r), escrow_status: pay ? pay.escrow_status : 'Awaiting payment', pay_status: pay ? pay.status : null, trxid: pay ? pay.trxid : null, sender: pay ? pay.sender : null, verified: pay ? pay.verified : 0, rejected: pay ? pay.rejected : 0, student_name: shownName(sn, r.student_id, 'Anonymous student'), teacher_name: shownName(tn, r.teacher_id, 'Anonymous teacher'), my_rating: fb ? fb.ranking : null, my_rating_comment: fb ? fb.comment : null}; });
     const un = unresolvedClass(me.id);
     send(res,200,{asStudent: enrich(db.prepare('SELECT * FROM tuition_requests WHERE student_id=? AND COALESCE(hidden_student,0)=0 ORDER BY id DESC').all(me.id)), asTeacher: enrich(db.prepare('SELECT * FROM tuition_requests WHERE teacher_id=? AND COALESCE(hidden_teacher,0)=0 ORDER BY id DESC').all(me.id)), unresolved_gid: un ? un.gid : null});
