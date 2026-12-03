@@ -876,35 +876,6 @@ const routes = {
     return send({ payments: rows }, 200);
   },
 
-  /* TEMPORARY (3 Dec 2026): remove all bot test data — every test account
-     uses a .test email, so real members are never touched. Admin only.
-     Remove this route after the cleanup has run. */
-  'POST /api/admin/cleanup-test-data': async (request, db) => {
-    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
-    if (me.id !== 1) return send({ error: 'microedu admin only' }, 403);
-    const bots = "SELECT id FROM registered_people WHERE email LIKE '%.test'";
-    const botGids = `SELECT gid FROM tuition_requests WHERE student_id IN (${bots}) OR teacher_id IN (${bots})`;
-    const before = (await db.prepare(`SELECT COUNT(*) n FROM registered_people WHERE email LIKE '%.test'`).first()).n;
-    const stmts = [
-      `DELETE FROM feedback_evaluation WHERE person_id IN (${bots}) OR gid IN (${botGids})`,
-      `DELETE FROM wallet_entries WHERE person_id IN (${bots}) OR gid IN (${botGids})`,
-      `DELETE FROM time_entries WHERE person_id IN (${bots}) OR gid IN (${botGids})`,
-      `DELETE FROM notifications WHERE person_id IN (${bots}) OR gid IN (${botGids})`,
-      `DELETE FROM chat_messages WHERE gid IN (${botGids})`,
-      `DELETE FROM payments WHERE person_id IN (${bots}) OR gid IN (${botGids})`,
-      `DELETE FROM password_resets WHERE person_id IN (${bots}) OR email LIKE '%.test'`,
-      `DELETE FROM sessions WHERE person_id IN (${bots})`,
-      `DELETE FROM subscriptions WHERE person_id IN (${bots})`,
-      `DELETE FROM tuition_requests WHERE student_id IN (${bots}) OR teacher_id IN (${bots})`,
-      `DELETE FROM cv_details WHERE person_id IN (${bots})`,
-      `DELETE FROM subscribers WHERE email LIKE '%.test'`,
-      `DELETE FROM registered_people WHERE email LIKE '%.test'`,
-    ].map(s => db.prepare(s));
-    await db.batch(stmts);
-    const after = (await db.prepare(`SELECT COUNT(*) n FROM registered_people WHERE email LIKE '%.test'`).first()).n;
-    const members = (await db.prepare('SELECT COUNT(*) n FROM registered_people').first()).n;
-    return send({ ok: true, bots_before: before, bots_after: after, members }, 200);
-  },
 
   'POST /api/payments/verify': async (request, db, env) => {
     const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
