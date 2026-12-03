@@ -842,7 +842,8 @@ function studentGroup(r) {
   if (r.status === 'Ongoing') return 0;                                    /* in class / mark Done */
   if (joinOpenNow(r)) return 0;                                            /* join now */
   if (r.status === 'Pending' && r.teacher_response === 'Accepted' && (!isMoney || (!Number(r.verified) && !r.trxid))) return 0; /* pay / confirm now */
-  if (r.status === 'Done' && !r.my_rating) return 0;                       /* rate now */
+  /* Done classes go straight to the archive — rating stays available on
+     the card there, but never holds the class in "Needs you now". */
   if (['Pending', 'Confirm'].includes(r.status)) return 1;                 /* upcoming & waiting */
   return 2;                                                                /* finished */
 }
@@ -871,8 +872,11 @@ function groupedHtml(list, groupOf, titles, renderFn, emptyHtml) {
 }
 async function loadMine() {
   if (!token) return;
-  try {
-    const d = await api('/api/my-requests');
+  try { const d = await api('/api/my-requests'); renderMine(d); } catch (e) { /* not signed in */ }
+}
+/* Renders the request lists from data already in hand — split out so a
+   language switch can redraw instantly without waiting for a refetch. */
+function renderMine(d) {
     const render = (r, mine) => {
       const btns = [];
       const resp = r.teacher_response || 'Waiting';
@@ -971,7 +975,6 @@ async function loadMine() {
     const goGid = sessionStorage.getItem('microedu_goto');
     if (goGid) { sessionStorage.removeItem('microedu_goto'); setTimeout(() => goToReq(null, goGid), 350); }
     loadWallet();
-  } catch (e) { /* not signed in */ }
 }
 /* ---------- dashboard view toggle: As Student / As Teacher ---------- */
 function applyDashView() {
@@ -1452,6 +1455,7 @@ function applyLang(lang) {
 function rerenderDynamic() {
   try {
     if (token && $('dashMain')) {
+      if (lastMineData) renderMine(lastMineData);
       loadMine(); loadWallet(); loadTimebank();
       api('/api/me').then(d => { me = d.person; showProfile(d.person, d.cv); }).catch(() => {});
     }
