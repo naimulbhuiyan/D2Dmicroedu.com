@@ -690,13 +690,13 @@ function bannerState(r, teacher, nowMs) {
     if (r.status === 'Confirm' && !isNaN(start)) {
       if (inWindow) return { kind: 'join', gid, mode: 'join', action: { en: 'Join Class', bn: 'ক্লাসে যোগ দিন' }, text: { en: `Your ${r.subject} class is on now — join it.`, bn: `আপনার ${r.subject} ক্লাস এখন চলছে — যোগ দিন।` } };
       if (now < open) return { kind: 'starts', gid, mode: 'card', action: { en: 'See the class →', bn: 'ক্লাসটি দেখুন →' }, text: { en: `Your ${r.subject} class starts ${timeUntil(r.class_start)}.`, bn: `আপনার ${r.subject} ক্লাস শুরু হবে ${timeUntil(r.class_start)}।` } };
-      return { kind: 'over', gid, mode: 'card', action: card, text: { en: `Your ${r.subject} class time is over — open the request to finish it, or ask microedu for a refund.`, bn: `আপনার ${r.subject} ক্লাসের সময় শেষ — রিকোয়েস্ট খুলে শেষ করুন, অথবা microedu-র কাছে টাকা ফেরত চান।` } };
+      return { kind: 'resolve', gid, mode: 'card', action: { en: 'Finish it →', bn: 'শেষ করুন →' }, text: { en: `Your ${r.subject} session is finished — mark it Done, or refund it with a reason. New requests and other classes stay paused until you do.`, bn: `আপনার ${r.subject} সেশন শেষ — Done চিহ্নিত করুন, অথবা কারণসহ ফেরত চান। না করা পর্যন্ত নতুন রিকোয়েস্ট ও অন্য ক্লাস বন্ধ থাকবে।` } };
     }
     if (r.status === 'Confirm')
       return { kind: 'confirmed', gid, mode: 'card', action: card, text: { en: `Payment confirmed — your ${r.subject} class link will be ready at class time.`, bn: `পেমেন্ট নিশ্চিত — ${r.subject} ক্লাসের লিংক ক্লাসের সময় তৈরি হবে।` } };
     if (r.status === 'Ongoing') {
       if (inWindow) return { kind: 'join', gid, mode: 'join', action: { en: 'Join Class', bn: 'ক্লাসে যোগ দিন' }, text: { en: `Your ${r.subject} class is in progress — join it now.`, bn: `আপনার ${r.subject} ক্লাস চলছে — এখনই যোগ দিন।` } };
-      return { kind: 'ongoing', gid, mode: 'card', action: { en: 'Tap Done →', bn: 'Done চাপুন →' }, text: { en: `Your ${r.subject} class is in progress — tap Done when it finishes.`, bn: `আপনার ${r.subject} ক্লাস চলছে — শেষ হলে Done চাপুন।` } };
+      return { kind: 'resolve', gid, mode: 'card', action: { en: 'Finish it →', bn: 'শেষ করুন →' }, text: { en: `Your ${r.subject} session is finished — mark it Done, or refund it with a reason. New requests and other classes stay paused until you do.`, bn: `আপনার ${r.subject} সেশন শেষ — Done চিহ্নিত করুন, অথবা কারণসহ ফেরত চান। না করা পর্যন্ত নতুন রিকোয়েস্ট ও অন্য ক্লাস বন্ধ থাকবে।` } };
     }
     return null;
   }
@@ -722,7 +722,7 @@ function bannerState(r, teacher, nowMs) {
 /* The banner looks at BOTH hats — anyone here can be a student and a
    teacher with the same account, so the most urgent thing wins whichever
    view is open, and its button switches to the right view first. */
-const BANNER_PRIORITY = { join: 0, answer: 1, pay: 2, confirm: 2, ongoing: 3, over: 4, starts: 5, verifying: 6, confirmed: 7, waitpay: 8, waitconfirm: 8, waiting: 8 };
+const BANNER_PRIORITY = { resolve: 0, join: 1, answer: 2, pay: 3, confirm: 3, ongoing: 4, over: 5, starts: 6, verifying: 7, confirmed: 8, waitpay: 9, waitconfirm: 9, waiting: 9 };
 function renderBanner(d) {
   const bar = $('doNowBanner'); if (!bar) return;
   const curTeacher = (localStorage.getItem('microedu_dash_view') || 'student') === 'teacher';
@@ -829,8 +829,16 @@ function joinOpenNow(r) {
   const now = Date.now();
   return now >= start - 15 * 60000 && now <= closes;
 }
+function sessionEnded(r) {
+  if (!['Confirm', 'Ongoing'].includes(r.status) || !r.class_start) return false;
+  const start = new Date(r.class_start).getTime();
+  if (isNaN(start)) return false;
+  const ext = r.extension_status === 'Approved' ? Number(r.extension_minutes || 0) : 0;
+  return Date.now() > start + ((Number(r.hours) || 1) * 60 + 30 + ext) * 60000;
+}
 function studentGroup(r) {
   const isMoney = r.pay_with !== 'time' && Number(r.amount_bdt) > 0;
+  if (sessionEnded(r)) return 0;                                           /* finished session: Done or refund-with-reason first */
   if (r.status === 'Ongoing') return 0;                                    /* in class / mark Done */
   if (joinOpenNow(r)) return 0;                                            /* join now */
   if (r.status === 'Pending' && r.teacher_response === 'Accepted' && (!isMoney || (!Number(r.verified) && !r.trxid))) return 0; /* pay / confirm now */
@@ -908,10 +916,14 @@ async function loadMine() {
       /* Only the student moves the class forward (Start, then Mark Done —
          Done is what releases the held payment to the teacher). */
       if (mine === 'student' && r.status === 'Confirm' && (!isMoney || Number(r.verified))) btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Ongoing')">▶️ ${L({ en: 'Start class', bn: 'ক্লাস শুরু করুন' })}</button>`);
-      if (mine === 'student' && r.status === 'Ongoing') btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Done')">✔️ ${L({ en: 'Mark Done', bn: 'শেষ হয়েছে' })}</button>`);
+      if (mine === 'student' && (r.status === 'Ongoing' || (r.status === 'Confirm' && sessionEnded(r)))) btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Done')">✔️ ${L({ en: 'Mark Done', bn: 'শেষ হয়েছে' })}</button>`);
       if (['Confirm', 'Ongoing'].includes(r.status) && (!isMoney || Number(r.verified) || r.status === 'Ongoing')) btns.push(`<button class="btn btn-orange btn-sm" onclick="joinClass('${r.gid}')">🎥 ${L({ en: 'Join Class', bn: 'ক্লাসে যোগ দিন' })}</button>`);
       if (['Confirm', 'Ongoing'].includes(r.status) && r.extension_status !== 'Requested') btns.push(`<button class="btn btn-ghost btn-sm" onclick="extendReq('${r.gid}')">⏱️ ${L({ en: 'Request +30 min', bn: '+৩০ মিনিট চান' })}</button>`);
-      if (mine === 'student' && r.escrow_status === 'Held' && r.status !== 'Done') btns.push(`<button class="btn btn-ghost btn-sm" onclick="refundReq('${r.gid}')">${L({ en: 'Problem? Refund to me', bn: 'সমস্যা? টাকা ফেরত দিন' })}</button>`);
+      if (mine === 'student' && r.escrow_status === 'Held' && r.status !== 'Done') btns.push(`<button class="btn btn-ghost btn-sm" onclick="toggleRefund('${r.gid}')">${isMoney ? L({ en: 'Problem? Refund with reason', bn: 'সমস্যা? কারণসহ ফেরত চান' }) : L({ en: 'Class problem? Cancel with reason', bn: 'ক্লাসে সমস্যা? কারণসহ বাতিল করুন' })}</button>`);
+      const refundBox = (mine === 'student' && r.escrow_status === 'Held' && r.status !== 'Done')
+        ? `<div class="refund-box hidden" id="refund-box-${esc(r.gid)}"><p><b>${esc(L({ en: 'Why do you want a refund?', bn: 'কেন ফেরত চান?' }))}</b> <span class="muted">${esc(L({ en: 'microedu and your teacher will see this reason.', bn: 'microedu ও আপনার শিক্ষক এই কারণটি দেখবেন।' }))}</span></p><p style="display:flex;gap:8px;flex-wrap:wrap"><input id="refund-reason-${esc(r.gid)}" placeholder="${esc(L({ en: 'e.g. Teacher did not join the class', bn: 'যেমন: শিক্ষক ক্লাসে যোগ দেননি' }))}" style="flex:1;min-width:180px"><button class="btn btn-primary btn-sm" type="button" onclick="submitRefund('${esc(r.gid)}')">${esc(L({ en: 'Send refund request', bn: 'ফেরতের অনুরোধ পাঠান' }))}</button></p></div>` : '';
+      const resolveLine = (mine === 'student' && sessionEnded(r))
+        ? `<p class="resolve-line">⏳ <b>${esc(L({ en: 'Session finished — mark Done, or refund with a reason.', bn: 'সেশন শেষ — Done চিহ্নিত করুন, অথবা কারণসহ ফেরত চান।' }))}</b> ${esc(L({ en: 'New requests and other classes stay paused until you do.', bn: 'না করা পর্যন্ত নতুন রিকোয়েস্ট ও অন্য ক্লাস বন্ধ থাকবে।' }))}</p>` : '';
       /* Manual remove: a student can withdraw a still-pending request;
          finished cards can be removed from this member's own dashboard
          (the record stays with microedu for wallet/rating history). */
@@ -933,7 +945,7 @@ async function loadMine() {
       const sent = r.created_at ? `<br>🕐 Sent: ${esc(fmtWhen(r.created_at))}` : '';
       const when = (r.class_start ? `<br>🗓️ Class: ${esc(new Date(r.class_start).toLocaleString())} · <b>${esc(timeUntil(r.class_start))}</b>` : '') + (r.available_time ? `<br>🕒 Available: ${esc(r.available_time)}` : '');
       const ext = r.extension_status === 'Requested' ? '<p class="muted">⏳ Extension requested — waiting for microedu</p>' : r.extension_status === 'Approved' ? `<p class="muted">✅ Extra ${r.extension_minutes} min approved by microedu</p>` : '';
-      return `<div class="req-card" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}</p>${tracker(r)}${respLine}${holdLine}<p>${escrowLine(r)}</p>${ext}${payBox}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}</div>`;
+      return `<div class="req-card" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}</p>${tracker(r)}${respLine}${holdLine}<p>${escrowLine(r)}</p>${resolveLine}${ext}${payBox}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}${refundBox}</div>`;
     };
     const studentEmpty = `<div class="empty-cta"><p>🎓 <b>${L({ en: 'No classes yet.', bn: 'এখনো কোনো ক্লাস নেই।' })}</b> ${L({ en: 'Tell us what you need help with — microedu will suggest the right teacher for you.', bn: 'কীসে সাহায্য দরকার বলুন — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করবে।' })}</p><p><a class="btn btn-primary" href="help">${L({ en: 'Find a teacher →', bn: 'শিক্ষক খুঁজুন →' })}</a></p></div>`;
     const teacherEmpty = `<div class="empty-cta"><p>📩 <b>${L({ en: 'No requests yet.', bn: 'এখনো কোনো রিকোয়েস্ট নেই।' })}</b> ${L({ en: 'Students find you through I Need Help — complete subjects and level help you appear in their suggestions.', bn: 'ছাত্ররা I Need Help দিয়ে আপনাকে খুঁজে পান — বিষয় ও লেভেল সম্পূর্ণ থাকলে সাজেশনে আসবেন।' })}</p><p><button class="btn btn-primary" type="button" onclick="editTeacherProfile()">${L({ en: 'Check my teacher profile', bn: 'আমার শিক্ষক প্রোফাইল দেখুন' })}</button></p></div>`;
@@ -1087,7 +1099,13 @@ window.verifyPay = async (gid, ok) => {
 };
 window.joinClass = async gid => { cardBusy(gid); try { const d = await api('/api/requests/join', { method: 'POST', body: JSON.stringify({ gid }) }); window.open(d.class_link, '_blank'); cardBusy(gid, false); } catch (e) { cardBusy(gid, false); alert(e.message); } };
 window.extendReq = async gid => { cardBusy(gid); try { await api('/api/requests/extend', { method: 'POST', body: JSON.stringify({ gid, minutes: 30 }) }); alert('Extension requested — microedu will approve it.'); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
-window.refundReq = async gid => { if (!confirm('Refund this class in full? The booking will be cancelled.')) return; cardBusy(gid); try { await api('/api/payments/refund', { method: 'POST', body: JSON.stringify({ gid }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
+window.toggleRefund = gid => { const b = $('refund-box-' + gid); if (b) { b.classList.toggle('hidden'); const i = $('refund-reason-' + gid); if (i && !b.classList.contains('hidden')) i.focus(); } };
+window.submitRefund = async gid => {
+  const reason = (($('refund-reason-' + gid) || {}).value || '').trim();
+  if (reason.length < 5) return alert(L({ en: 'Please write the reason for the refund (a short line is enough).', bn: 'ফেরতের কারণটি লিখুন (এক লাইনই যথেষ্ট)।' }));
+  cardBusy(gid);
+  try { await api('/api/payments/refund', { method: 'POST', body: JSON.stringify({ gid, reason }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); }
+};
 window.cancelReq = async gid => { if (!confirm(L({ en: 'Cancel this request? The teacher will be told.', bn: 'এই রিকোয়েস্টটি বাতিল করবেন? শিক্ষককে জানানো হবে।' }))) return; cardBusy(gid); try { await api('/api/requests/cancel', { method: 'POST', body: JSON.stringify({ gid }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
 window.hideReq = async gid => { cardBusy(gid); try { await api('/api/requests/hide', { method: 'POST', body: JSON.stringify({ gid }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
 window.hideFinished = async () => { if (!confirm(L({ en: 'Remove all finished classes from your view? microedu keeps the records.', bn: 'শেষ হওয়া সব ক্লাস আপনার ভিউ থেকে সরাবেন? রেকর্ড microedu-র কাছে থাকবে।' }))) return; try { await api('/api/requests/hide-finished', { method: 'POST' }); loadMine(); } catch (e) { alert(e.message); } };
@@ -1405,6 +1423,8 @@ const BN = {
   faqA6: 'ফোন বা WhatsApp করুন +8801729071571 নম্বরে, অথবা ইমেইল করুন data2decision20@gmail.com-এ। প্রতিটি রিকোয়েস্ট microedu দুই পক্ষ থেকে ফাইনাল করে মিটিংয়ের ব্যবস্থা করে — সাইটে সরাসরি মেসেজ করার কোনো ব্যবস্থা নেই।',
   faqQ7: 'রিকোয়েস্ট পেন্ডিং থেকে গেলে কী হয়?',
   faqA7: 'কিছুই চিরদিন আটকে থাকে না। রিকোয়েস্ট পাঠানোর ৫ দিন পরও পেন্ডিং থাকলে microedu যার কাজ বাকি তাকে মনে করিয়ে দেয়। ৭ দিন পর এটি নিজে থেকেই বন্ধ হয়ে যায় এবং দুই পক্ষকে জানানো হয় — কোনো টাকা কাটা হয় না, শিক্ষার্থী যেকোনো সময় নতুন রিকোয়েস্ট পাঠাতে পারেন। নিজের পেন্ডিং রিকোয়েস্ট বাতিল করা, কিংবা শেষ হওয়া ক্লাস ড্যাশবোর্ড থেকে সরানো — যেকোনো সময় নিজেই করতে পারেন।',
+  faqQ8: 'কেন আমি নতুন রিকোয়েস্ট পাঠাতে বা ক্লাসে যোগ দিতে পারছি না?',
+  faqA8: 'আপনার শেষ সেশন শেষ হয়েছে, কিন্তু এখনো বন্ধ করা হয়নি। ড্যাশবোর্ডে সেই ক্লাসটি খুলে Done চিহ্নিত করুন (শিক্ষক টাকা পাবেন), অথবা কারণসহ ফেরত চান (টাকা সম্পূর্ণ ফেরত পাবেন)। যেকোনো একটি করলেই নতুন রিকোয়েস্ট ও ক্লাস আবার খুলে যাবে। এতে প্রতিটি ক্লাস ঠিকমতো শেষ হয় — যে ক্লাস হয়েছে তার জন্য শিক্ষক কখনো টাকা ছাড়া থাকেন না, আর সমস্যা হলে শিক্ষার্থী সবসময় টাকা ফেরত পান।',
 };
 const i18nOriginals = [];
 function captureOriginals() {

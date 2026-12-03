@@ -390,3 +390,8 @@ button:disabled { opacity: .55; cursor: wait; }
    show what waits under each hat. */
 .tog-badge { background: var(--orange); color: #fff; border-radius: 999px; padding: 0 7px; font-size: 12px; font-weight: 800; vertical-align: 2px; }
 .dual-note { margin: 6px 2px 0; font-size: 13.5px; }
+
+/* Completion gate: finished session must be closed (Done / refund with
+   reason) before new requests or other classes open again. */
+.resolve-line { background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 9px 11px; }
+.refund-box { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px; }

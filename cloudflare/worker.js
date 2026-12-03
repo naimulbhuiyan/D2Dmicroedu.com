@@ -213,6 +213,7 @@ const MIGRATIONS = [
   'ALTER TABLE tuition_requests ADD COLUMN hidden_student INTEGER DEFAULT 0',
   'ALTER TABLE tuition_requests ADD COLUMN hidden_teacher INTEGER DEFAULT 0',
   'ALTER TABLE tuition_requests ADD COLUMN stale_warned INTEGER DEFAULT 0',
+  'ALTER TABLE payments ADD COLUMN refund_reason TEXT',
 ];
 
 async function runMigrations(db) {
@@ -403,6 +404,17 @@ async function clearSiblingHolds(db, r) {
   await db.prepare("UPDATE tuition_requests SET on_hold_until=NULL WHERE student_id=? AND subject=? AND topic=? AND gid<>? AND status='Pending'")
     .bind(r.student_id, r.subject, r.topic, r.gid).run();
 }
+
+/* Completion gate (user rule, 3 Dec 2026): after a session's time is
+   over, the student must close it — mark Done, or refund with a reason.
+   Until then they cannot create new requests or attend other classes.
+   Returns the student's oldest finished-but-unclosed class, if any. */
+async function unresolvedClass(db, studentId) {
+  const rows = (await db.prepare("SELECT * FROM tuition_requests WHERE student_id=? AND status IN ('Confirm','Ongoing') ORDER BY id ASC").bind(studentId).all()).results;
+  for (const r of rows) { const w = joinWindow(r); if (!w.ok && w.reason === 'ended') return r; }
+  return null;
+}
+const unresolvedMsg = r => 'Finish your last class first: the ' + r.subject + ' session (GID ' + r.gid + ') is over but not closed. Mark it Done, or refund it with a reason — then new requests and classes open again.';
 
 /* Stale-pending housekeeping, run lazily when a member loads their
    dashboard: a request still Pending 7 days after it was sent (teacher
@@ -710,6 +722,8 @@ const routes = {
     const b = await body(request);
     if (!b.teacher_id || !b.subject || !b.topic) return send({ error: 'teacher_id, subject and topic are required' }, 400);
     if (Number(b.teacher_id) === me.id) return send({ error: 'You cannot request yourself as teacher' }, 400);
+    const un = await unresolvedClass(db, me.id);
+    if (un) return send({ error: unresolvedMsg(un), unresolved_gid: un.gid }, 403);
     const t = await db.prepare('SELECT * FROM registered_people WHERE id=?').bind(b.teacher_id).first();
     const cv = t ? await cvOf(db, t.id) : null;
     if (!t || !cv || !cv.teacher_ready) return send({ error: 'Teacher not found' }, 404);
@@ -912,6 +926,14 @@ const routes = {
     if (!r) return send({ error: 'Request not found' }, 404);
     if (r.student_id !== me.id && r.teacher_id !== me.id) return send({ error: 'Only this class\u2019s student and teacher can join it' }, 403);
     if (!['Confirm', 'Ongoing'].includes(r.status)) return send({ error: 'Class is not confirmed yet' }, 403);
+    /* Completion gate: a student with a finished-but-unclosed session
+       cannot attend other classes until they mark Done or refund with a
+       reason. Joining that same class follows the normal window rules
+       (an approved extension reopens it). */
+    if (r.student_id === me.id) {
+      const un = await unresolvedClass(db, me.id);
+      if (un && un.gid !== r.gid) return send({ error: unresolvedMsg(un), reason: 'unresolved', unresolved_gid: un.gid }, 403);
+    }
     /* Advance payment rule: a money class cannot start until microedu has
        verified the student's bKash payment. */
     if (r.pay_with !== 'time' && Number(r.amount_bdt) > 0) {
@@ -965,13 +987,18 @@ const routes = {
     if (!r) return send({ error: 'Request not found' }, 404);
     if (r.student_id !== me.id && me.id !== 1) return send({ error: 'Only the student of this class (or microedu) can refund it' }, 403);
     if (r.status === 'Done') return send({ error: 'Class already done \u2014 the money has been released to the teacher' }, 400);
+    /* A student refund must carry a reason — microedu and the teacher
+       both see it, so problems stay visible and fair. */
+    const reason = String(b.reason || '').trim();
+    if (me.id !== 1 && reason.length < 5) return send({ error: 'Please write the reason for the refund (a short line is enough)' }, 400);
     const pay = await db.prepare('SELECT * FROM payments WHERE gid=? ORDER BY id DESC LIMIT 1').bind(r.gid).first();
     if (!pay || pay.escrow_status !== 'Held') return send({ error: 'Only money held with microedu can be refunded' }, 400);
-    await db.prepare("UPDATE payments SET escrow_status='Refunded' WHERE gid=?").bind(r.gid).run();
+    await db.prepare("UPDATE payments SET escrow_status='Refunded', refund_reason=? WHERE gid=?").bind(reason || null, r.gid).run();
     await db.prepare("UPDATE tuition_requests SET status='Cancelled' WHERE gid=?").bind(r.gid).run();
     /* The teacher hears about it too — their class is cancelled and the
        held money went back to the student. */
-    await notify(db, r.teacher_id, '↩️ The held payment for your class (' + r.subject + ' · ' + r.topic + ') was refunded to the student and the booking is cancelled.', r.gid);
+    await notify(db, r.teacher_id, '↩️ The held payment for your class (' + r.subject + ' · ' + r.topic + ') was refunded to the student and the booking is cancelled.' + (reason ? ' Reason: ' + reason : ''), r.gid);
+    if (me.id !== 1) await notify(db, 1, '↩️ A student refunded a class (' + r.subject + ' · ' + r.topic + ', GID ' + r.gid + '). Reason: ' + reason, r.gid);
     /* Issue raised against the chosen teacher: the other teachers for this
        help become active again immediately. */
     await clearSiblingHolds(db, r);
@@ -1179,7 +1206,8 @@ const routes = {
     };
     const asStudent = await enrich((await db.prepare('SELECT * FROM tuition_requests WHERE student_id=? AND COALESCE(hidden_student,0)=0 ORDER BY id DESC').bind(me.id).all()).results);
     const asTeacher = await enrich((await db.prepare('SELECT * FROM tuition_requests WHERE teacher_id=? AND COALESCE(hidden_teacher,0)=0 ORDER BY id DESC').bind(me.id).all()).results);
-    return send({ asStudent, asTeacher }, 200);
+    const un = await unresolvedClass(db, me.id);
+    return send({ asStudent, asTeacher, unresolved_gid: un ? un.gid : null }, 200);
   },
 };
 

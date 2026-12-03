@@ -57,6 +57,7 @@ for (const sql of [
   'ALTER TABLE tuition_requests ADD COLUMN hidden_student INTEGER DEFAULT 0',
   'ALTER TABLE tuition_requests ADD COLUMN hidden_teacher INTEGER DEFAULT 0',
   'ALTER TABLE tuition_requests ADD COLUMN stale_warned INTEGER DEFAULT 0',
+  'ALTER TABLE payments ADD COLUMN refund_reason TEXT',
 ]) { try { db.exec(sql); } catch { /* column already exists */ } }
 
 const hashPw = pw => { const s = crypto.randomBytes(16).toString('hex'); return s + ':' + crypto.scryptSync(pw, s, 64).toString('hex'); };
@@ -116,6 +117,15 @@ function clearSiblingHolds(r) {
   db.prepare("UPDATE tuition_requests SET on_hold_until=NULL WHERE student_id=? AND subject=? AND topic=? AND gid<>? AND status='Pending'")
     .run(r.student_id, r.subject, r.topic, r.gid);
 }
+/* Completion gate (mirrors the Worker): after a session's time is over,
+   the student must mark Done or refund with a reason before creating new
+   requests or attending other classes. */
+function unresolvedClass(studentId) {
+  const rows = db.prepare("SELECT * FROM tuition_requests WHERE student_id=? AND status IN ('Confirm','Ongoing') ORDER BY id ASC").all(studentId);
+  for (const r of rows) { const w = joinWindow(r); if (!w.ok && w.reason === 'ended') return r; }
+  return null;
+}
+const unresolvedMsg = r => 'Finish your last class first: the ' + r.subject + ' session (GID ' + r.gid + ') is over but not closed. Mark it Done, or refund it with a reason — then new requests and classes open again.';
 /* Stale-pending housekeeping (mirrors the Worker): Pending 7+ days closes
    itself with notices to both sides; a one-time warning at day 5. Rows
    with a live bKash TrxID or an active sibling hold are never swept. */
@@ -341,6 +351,8 @@ const routes = {
     const b = await body(req);
     if (!b.teacher_id || !b.subject || !b.topic) return send(res,400,{error:'teacher_id, subject and topic are required'});
     if (Number(b.teacher_id)===me.id) return send(res,400,{error:'You cannot request yourself as teacher'});
+    const un = unresolvedClass(me.id);
+    if (un) return send(res,403,{error: unresolvedMsg(un), unresolved_gid: un.gid});
     const t = db.prepare('SELECT * FROM registered_people WHERE id=?').get(b.teacher_id);
     const cv = t ? cvOf(t.id) : null;
     if (!t || !cv || !cv.teacher_ready) return send(res,404,{error:'Teacher not found'});
@@ -511,6 +523,8 @@ const routes = {
     if (!r) return send(res,404,{error:'Request not found'});
     if (r.student_id!==me.id && r.teacher_id!==me.id) return send(res,403,{error:'Only this class\u2019s student and teacher can join it'});
     if (!['Confirm','Ongoing'].includes(r.status)) return send(res,403,{error:'Class is not confirmed yet'});
+    /* Completion gate: unclosed finished session blocks other classes. */
+    if (r.student_id===me.id) { const un = unresolvedClass(me.id); if (un && un.gid!==r.gid) return send(res,403,{error: unresolvedMsg(un), reason:'unresolved', unresolved_gid: un.gid}); }
     /* Advance payment rule: money classes need a verified bKash payment. */
     if (r.pay_with!=='time' && Number(r.amount_bdt)>0) {
       const pay = db.prepare('SELECT verified FROM payments WHERE gid=? ORDER BY id DESC LIMIT 1').get(r.gid);
@@ -556,13 +570,16 @@ const routes = {
     if (!r) return send(res,404,{error:'Request not found'});
     if (r.student_id!==me.id && me.id!==1) return send(res,403,{error:'Only the student of this class (or microedu) can refund it'});
     if (r.status==='Done') return send(res,400,{error:'Class already done \u2014 the money has been released to the teacher'});
+    const reason = String(b.reason||'').trim();
+    if (me.id!==1 && reason.length<5) return send(res,400,{error:'Please write the reason for the refund (a short line is enough)'});
     const pay = db.prepare('SELECT * FROM payments WHERE gid=? ORDER BY id DESC LIMIT 1').get(r.gid);
     if (!pay || pay.escrow_status!=='Held') return send(res,400,{error:'Only money held with microedu can be refunded'});
-    db.prepare("UPDATE payments SET escrow_status='Refunded' WHERE gid=?").run(r.gid);
+    db.prepare("UPDATE payments SET escrow_status='Refunded', refund_reason=? WHERE gid=?").run(reason||null, r.gid);
     db.prepare("UPDATE tuition_requests SET status='Cancelled' WHERE gid=?").run(r.gid);
     /* The teacher hears about it too — their class is cancelled and the
        held money went back to the student. */
-    notify(r.teacher_id, '↩️ The held payment for your class (' + r.subject + ' · ' + r.topic + ') was refunded to the student and the booking is cancelled.', r.gid);
+    notify(r.teacher_id, '↩️ The held payment for your class (' + r.subject + ' · ' + r.topic + ') was refunded to the student and the booking is cancelled.' + (reason ? ' Reason: ' + reason : ''), r.gid);
+    if (me.id!==1) notify(1, '↩️ A student refunded a class (' + r.subject + ' · ' + r.topic + ', GID ' + r.gid + '). Reason: ' + reason, r.gid);
     /* Issue raised: the other teachers for this help reactivate at once. */
     clearSiblingHolds(r);
     send(res,200,{request: stripLink(db.prepare('SELECT * FROM tuition_requests WHERE gid=?').get(r.gid)), refunded:true});
@@ -722,7 +739,8 @@ const routes = {
     const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
     sweepStale();
     const enrich = rows => rows.map(r => { const pay = db.prepare('SELECT escrow_status, status, trxid, sender, verified, rejected FROM payments WHERE gid=? ORDER BY id DESC LIMIT 1').get(r.gid); const sn = db.prepare('SELECT name, photo_mode FROM registered_people WHERE id=?').get(r.student_id); const tn = db.prepare('SELECT name, photo_mode FROM registered_people WHERE id=?').get(r.teacher_id); const shownName = (row, pid, label) => (!row ? null : (row.photo_mode==='anonymous' && me.id!==pid && me.id!==1 ? label : row.name)); const fb = db.prepare('SELECT ranking, comment FROM feedback_evaluation WHERE person_id=? AND gid=? ORDER BY id DESC LIMIT 1').get(me.id, r.gid); return {...stripLink(r), escrow_status: pay ? pay.escrow_status : 'Awaiting payment', pay_status: pay ? pay.status : null, trxid: pay ? pay.trxid : null, sender: pay ? pay.sender : null, verified: pay ? pay.verified : 0, rejected: pay ? pay.rejected : 0, student_name: shownName(sn, r.student_id, 'Anonymous student'), teacher_name: shownName(tn, r.teacher_id, 'Anonymous teacher'), my_rating: fb ? fb.ranking : null, my_rating_comment: fb ? fb.comment : null}; });
-    send(res,200,{asStudent: enrich(db.prepare('SELECT * FROM tuition_requests WHERE student_id=? AND COALESCE(hidden_student,0)=0 ORDER BY id DESC').all(me.id)), asTeacher: enrich(db.prepare('SELECT * FROM tuition_requests WHERE teacher_id=? AND COALESCE(hidden_teacher,0)=0 ORDER BY id DESC').all(me.id))});
+    const un = unresolvedClass(me.id);
+    send(res,200,{asStudent: enrich(db.prepare('SELECT * FROM tuition_requests WHERE student_id=? AND COALESCE(hidden_student,0)=0 ORDER BY id DESC').all(me.id)), asTeacher: enrich(db.prepare('SELECT * FROM tuition_requests WHERE teacher_id=? AND COALESCE(hidden_teacher,0)=0 ORDER BY id DESC').all(me.id)), unresolved_gid: un ? un.gid : null});
   },
 };
 
