@@ -74,6 +74,9 @@ CREATE TABLE IF NOT EXISTS tuition_requests (
   class_start TEXT,
   extension_minutes INTEGER DEFAULT 0,
   extension_status TEXT DEFAULT 'None',
+  auto_released INTEGER DEFAULT 0,
+  resolve_reminded1 INTEGER DEFAULT 0,
+  resolve_reminded5 INTEGER DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_req_student ON tuition_requests(student_id);

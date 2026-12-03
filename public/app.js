@@ -690,13 +690,13 @@ function bannerState(r, teacher, nowMs) {
     if (r.status === 'Confirm' && !isNaN(start)) {
       if (inWindow) return { kind: 'join', gid, mode: 'join', action: { en: 'Join Class', bn: 'ক্লাসে যোগ দিন' }, text: { en: `Your ${r.subject} class is on now — join it.`, bn: `আপনার ${r.subject} ক্লাস এখন চলছে — যোগ দিন।` } };
       if (now < open) return { kind: 'starts', gid, mode: 'card', action: { en: 'See the class →', bn: 'ক্লাসটি দেখুন →' }, text: { en: `Your ${r.subject} class starts ${timeUntil(r.class_start)}.`, bn: `আপনার ${r.subject} ক্লাস শুরু হবে ${timeUntil(r.class_start)}।` } };
-      return { kind: 'resolve', gid, mode: 'card', action: { en: 'Finish it →', bn: 'শেষ করুন →' }, text: { en: `Your ${r.subject} session is finished — mark it Done, or refund it with a reason. New requests and other classes stay paused until you do.`, bn: `আপনার ${r.subject} সেশন শেষ — Done চিহ্নিত করুন, অথবা কারণসহ ফেরত চান। না করা পর্যন্ত নতুন রিকোয়েস্ট ও অন্য ক্লাস বন্ধ থাকবে।` } };
+      return { kind: 'resolve', gid, mode: 'card', action: { en: 'Finish it →', bn: 'শেষ করুন →' }, text: { en: `Your ${r.subject} session is finished — mark it Done, or refund it with a reason. New requests and other classes stay paused until you do. The payment auto-releases to the teacher 7 days after the session.`, bn: `আপনার ${r.subject} সেশন শেষ — Done চিহ্নিত করুন, অথবা কারণসহ ফেরত চান। না করা পর্যন্ত নতুন রিকোয়েস্ট ও অন্য ক্লাস বন্ধ থাকবে। সেশনের ৭ দিন পর পেমেন্টটি নিজে থেকেই শিক্ষককে দেওয়া হবে।` } };
     }
     if (r.status === 'Confirm')
       return { kind: 'confirmed', gid, mode: 'card', action: card, text: { en: `Payment confirmed — your ${r.subject} class link will be ready at class time.`, bn: `পেমেন্ট নিশ্চিত — ${r.subject} ক্লাসের লিংক ক্লাসের সময় তৈরি হবে।` } };
     if (r.status === 'Ongoing') {
       if (inWindow) return { kind: 'join', gid, mode: 'join', action: { en: 'Join Class', bn: 'ক্লাসে যোগ দিন' }, text: { en: `Your ${r.subject} class is in progress — join it now.`, bn: `আপনার ${r.subject} ক্লাস চলছে — এখনই যোগ দিন।` } };
-      return { kind: 'resolve', gid, mode: 'card', action: { en: 'Finish it →', bn: 'শেষ করুন →' }, text: { en: `Your ${r.subject} session is finished — mark it Done, or refund it with a reason. New requests and other classes stay paused until you do.`, bn: `আপনার ${r.subject} সেশন শেষ — Done চিহ্নিত করুন, অথবা কারণসহ ফেরত চান। না করা পর্যন্ত নতুন রিকোয়েস্ট ও অন্য ক্লাস বন্ধ থাকবে।` } };
+      return { kind: 'resolve', gid, mode: 'card', action: { en: 'Finish it →', bn: 'শেষ করুন →' }, text: { en: `Your ${r.subject} session is finished — mark it Done, or refund it with a reason. New requests and other classes stay paused until you do. The payment auto-releases to the teacher 7 days after the session.`, bn: `আপনার ${r.subject} সেশন শেষ — Done চিহ্নিত করুন, অথবা কারণসহ ফেরত চান। না করা পর্যন্ত নতুন রিকোয়েস্ট ও অন্য ক্লাস বন্ধ থাকবে। সেশনের ৭ দিন পর পেমেন্টটি নিজে থেকেই শিক্ষককে দেওয়া হবে।` } };
     }
     return null;
   }
@@ -813,7 +813,7 @@ function escrowLine(r) {
      confusing "Not paid yet" next to the verifying message. */
   if (r.trxid && !Number(r.verified) && !Number(r.rejected) && r.status !== 'Done')
     return `<span class="escrow held">🧾 BDT ${r.amount_bdt} · ${L({ en: 'Payment submitted — microedu is verifying it', bn: 'পেমেন্ট জমা হয়েছে — microedu যাচাই করছে' })}</span>`;
-  const m = { 'Held': ['held', L({ en: 'Paid — held safely with microedu', bn: 'পেমেন্ট হয়েছে — microedu-র কাছে নিরাপদে আছে' })], 'Released': ['released', L({ en: 'Released to the teacher', bn: 'শিক্ষককে দেওয়া হয়েছে' })], 'Refunded': ['refunded', L({ en: 'Refunded to the student', bn: 'ছাত্রকে ফেরত দেওয়া হয়েছে' })] }[r.escrow_status] || ['unpaid', L({ en: 'Not paid yet', bn: 'এখনো পেমেন্ট হয়নি' })];
+  const m = { 'Held': ['held', L({ en: 'Paid — held safely with microedu', bn: 'পেমেন্ট হয়েছে — microedu-র কাছে নিরাপদে আছে' })], 'Released': ['released', Number(r.auto_released) ? L({ en: 'Released to the teacher (auto-released after 7 days)', bn: 'শিক্ষককে দেওয়া হয়েছে (৭ দিন পর নিজে থেকে)' }) : L({ en: 'Released to the teacher', bn: 'শিক্ষককে দেওয়া হয়েছে' })], 'Refunded': ['refunded', L({ en: 'Refunded to the student', bn: 'ছাত্রকে ফেরত দেওয়া হয়েছে' })] }[r.escrow_status] || ['unpaid', L({ en: 'Not paid yet', bn: 'এখনো পেমেন্ট হয়নি' })];
   return `<span class="escrow ${m[0]}">💰 BDT ${r.amount_bdt} · ${m[1]}</span>`;
 }
 /* Dashboard order: what needs the member NOW comes first, then what is
@@ -835,6 +835,14 @@ function sessionEnded(r) {
   if (isNaN(start)) return false;
   const ext = r.extension_status === 'Approved' ? Number(r.extension_minutes || 0) : 0;
   return Date.now() > start + ((Number(r.hours) || 1) * 60 + 30 + ext) * 60000;
+}
+/* When an unclosed finished session auto-releases to the teacher:
+   session end + 7 days. */
+function autoReleaseDate(r) {
+  const start = Date.parse(r.class_start || '');
+  if (isNaN(start)) return '';
+  const mins = (Number(r.hours) || 1) * 60 + 30 + (r.extension_status === 'Approved' ? (Number(r.extension_minutes) || 0) : 0);
+  return new Date(start + mins * 60000 + 7 * 86400000).toLocaleDateString(curLang() === 'bn' ? 'bn-BD' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 function studentGroup(r) {
   const isMoney = r.pay_with !== 'time' && Number(r.amount_bdt) > 0;
@@ -927,7 +935,7 @@ function renderMine(d) {
       const refundBox = (mine === 'student' && r.escrow_status === 'Held' && r.status !== 'Done')
         ? `<div class="refund-box hidden" id="refund-box-${esc(r.gid)}"><p><b>${esc(L({ en: 'Why do you want a refund?', bn: 'কেন ফেরত চান?' }))}</b> <span class="muted">${esc(L({ en: 'microedu and your teacher will see this reason.', bn: 'microedu ও আপনার শিক্ষক এই কারণটি দেখবেন।' }))}</span></p><p style="display:flex;gap:8px;flex-wrap:wrap"><input id="refund-reason-${esc(r.gid)}" placeholder="${esc(L({ en: 'e.g. Teacher did not join the class', bn: 'যেমন: শিক্ষক ক্লাসে যোগ দেননি' }))}" style="flex:1;min-width:180px"><button class="btn btn-primary btn-sm" type="button" onclick="submitRefund('${esc(r.gid)}')">${esc(L({ en: 'Send refund request', bn: 'ফেরতের অনুরোধ পাঠান' }))}</button></p></div>` : '';
       const resolveLine = (mine === 'student' && sessionEnded(r))
-        ? `<p class="resolve-line">⏳ <b>${esc(L({ en: 'Session finished — mark Done, or refund with a reason.', bn: 'সেশন শেষ — Done চিহ্নিত করুন, অথবা কারণসহ ফেরত চান।' }))}</b> ${esc(L({ en: 'New requests and other classes stay paused until you do.', bn: 'না করা পর্যন্ত নতুন রিকোয়েস্ট ও অন্য ক্লাস বন্ধ থাকবে।' }))}</p>` : '';
+        ? `<p class="resolve-line">⏳ <b>${esc(L({ en: 'Session finished — mark Done, or refund with a reason.', bn: 'সেশন শেষ — Done চিহ্নিত করুন, অথবা কারণসহ ফেরত চান।' }))}</b> ${esc(L({ en: 'New requests and other classes stay paused until you do.', bn: 'না করা পর্যন্ত নতুন রিকোয়েস্ট ও অন্য ক্লাস বন্ধ থাকবে।' }))} ${esc(L({ en: 'If you do nothing, the payment releases to the teacher automatically on', bn: 'কিছু না করলে পেমেন্টটি নিজে থেকেই শিক্ষককে দেওয়া হবে' }))} <b>${esc(autoReleaseDate(r))}</b>.</p>` : '';
       /* Manual remove: a student can withdraw a still-pending request;
          finished cards can be removed from this member's own dashboard
          (the record stays with microedu for wallet/rating history). */
@@ -1427,7 +1435,7 @@ const BN = {
   faqQ7: 'রিকোয়েস্ট পেন্ডিং থেকে গেলে কী হয়?',
   faqA7: 'কিছুই চিরদিন আটকে থাকে না। রিকোয়েস্ট পাঠানোর ৫ দিন পরও পেন্ডিং থাকলে microedu যার কাজ বাকি তাকে মনে করিয়ে দেয়। ৭ দিন পর এটি নিজে থেকেই বন্ধ হয়ে যায় এবং দুই পক্ষকে জানানো হয় — কোনো টাকা কাটা হয় না, শিক্ষার্থী যেকোনো সময় নতুন রিকোয়েস্ট পাঠাতে পারেন। নিজের পেন্ডিং রিকোয়েস্ট বাতিল করা, কিংবা শেষ হওয়া ক্লাস ড্যাশবোর্ড থেকে সরানো — যেকোনো সময় নিজেই করতে পারেন।',
   faqQ8: 'কেন আমি নতুন রিকোয়েস্ট পাঠাতে বা ক্লাসে যোগ দিতে পারছি না?',
-  faqA8: 'আপনার শেষ সেশন শেষ হয়েছে, কিন্তু এখনো বন্ধ করা হয়নি। ড্যাশবোর্ডে সেই ক্লাসটি খুলে Done চিহ্নিত করুন (শিক্ষক টাকা পাবেন), অথবা কারণসহ ফেরত চান (টাকা সম্পূর্ণ ফেরত পাবেন)। যেকোনো একটি করলেই নতুন রিকোয়েস্ট ও ক্লাস আবার খুলে যাবে। এতে প্রতিটি ক্লাস ঠিকমতো শেষ হয় — যে ক্লাস হয়েছে তার জন্য শিক্ষক কখনো টাকা ছাড়া থাকেন না, আর সমস্যা হলে শিক্ষার্থী সবসময় টাকা ফেরত পান।',
+  faqA8: 'আপনার শেষ সেশন শেষ হয়েছে, কিন্তু এখনো বন্ধ করা হয়নি। ড্যাশবোর্ডে সেই ক্লাসটি খুলে Done চিহ্নিত করুন (শিক্ষক টাকা পাবেন), অথবা কারণসহ ফেরত চান (টাকা সম্পূর্ণ ফেরত পাবেন)। যেকোনো একটি করলেই নতুন রিকোয়েস্ট ও ক্লাস আবার খুলে যাবে। microedu ১ম দিন ও ৫ম দিনে মনে করিয়ে দেয়; ৭ দিন কোনো সাড়া না পেলে পেমেন্টটি নিজে থেকেই শিক্ষককে দেওয়া হয়, যাতে যে ক্লাস হয়েছে তার জন্য শিক্ষক কখনো টাকা ছাড়া না থাকেন — আর সমস্যা হলে ফেরত চাইতে আপনার হাতে পুরো ৭ দিন থাকে।',
 };
 const i18nOriginals = [];
 function captureOriginals() {

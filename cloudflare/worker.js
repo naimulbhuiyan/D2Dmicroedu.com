@@ -82,6 +82,12 @@ CREATE TABLE IF NOT EXISTS tuition_requests (
   class_start TEXT,
   extension_minutes INTEGER DEFAULT 0,
   extension_status TEXT DEFAULT 'None',
+  hidden_student INTEGER DEFAULT 0,
+  hidden_teacher INTEGER DEFAULT 0,
+  stale_warned INTEGER DEFAULT 0,
+  auto_released INTEGER DEFAULT 0,
+  resolve_reminded1 INTEGER DEFAULT 0,
+  resolve_reminded5 INTEGER DEFAULT 0,
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_req_student ON tuition_requests(student_id);
@@ -214,6 +220,10 @@ const MIGRATIONS = [
   'ALTER TABLE tuition_requests ADD COLUMN hidden_teacher INTEGER DEFAULT 0',
   'ALTER TABLE tuition_requests ADD COLUMN stale_warned INTEGER DEFAULT 0',
   'ALTER TABLE payments ADD COLUMN refund_reason TEXT',
+  /* Auto-release: day-1/day-5 reminders, then release on day 7. */
+  'ALTER TABLE tuition_requests ADD COLUMN auto_released INTEGER DEFAULT 0',
+  'ALTER TABLE tuition_requests ADD COLUMN resolve_reminded1 INTEGER DEFAULT 0',
+  'ALTER TABLE tuition_requests ADD COLUMN resolve_reminded5 INTEGER DEFAULT 0',
 ];
 
 async function runMigrations(db) {
@@ -423,6 +433,79 @@ const unresolvedMsg = r => 'Finish your last class first: the ' + r.subject + ' 
    become active again. A one-time warning goes out at day 5. Rows with a
    live bKash TrxID awaiting verification are never swept — real money is
    in flight — and neither are rows currently on hold for a sibling. */
+function sessionEndMs(r) {
+  if (!r.class_start) return null;
+  const start = Date.parse(r.class_start);
+  if (isNaN(start)) return null;
+  const mins = (Number(r.hours) || 1) * 60 + 30 + (r.extension_status === 'Approved' ? (Number(r.extension_minutes) || 0) : 0);
+  return start + mins * 60000;
+}
+
+/* Settles a class as Done: status, teacher payout (wallet credit, time
+   transfer, or free-class time earn), escrow release, sibling cleanup,
+   teacher notification. Used by the student's Done and by auto-release. */
+async function settleDone(db, r, auto) {
+  await db.prepare("UPDATE tuition_requests SET status='Done' WHERE gid=?").bind(r.gid).run();
+  const mins = Math.round((Number(r.hours) || 1) * 60);
+  const timeExists = await db.prepare("SELECT 1 AS x FROM time_entries WHERE gid=? AND kind='earn'").bind(r.gid).first();
+  if (r.pay_with === 'time') {
+    /* Time-paid class: the student's time credit moves to the teacher. */
+    if (!timeExists) {
+      await db.prepare("INSERT INTO time_entries(person_id,gid,topic,minutes,kind) VALUES(?,?,?,?,'earn')").bind(r.teacher_id, r.gid, r.topic, mins).run();
+      await db.prepare("INSERT INTO time_entries(person_id,gid,topic,minutes,kind) VALUES(?,?,?,?,'spend')").bind(r.student_id, r.gid, r.topic, -mins).run();
+    }
+  } else if (Number(r.amount_bdt) > 0) {
+    const exists = await db.prepare("SELECT 1 AS x FROM wallet_entries WHERE gid=? AND kind='credit'").bind(r.gid).first();
+    if (!exists) await db.prepare("INSERT INTO wallet_entries(person_id,gid,topic,amount_bdt,kind) VALUES(?,?,?,?,'credit')")
+      .bind(r.teacher_id, r.gid, r.topic, r.amount_bdt).run();
+  } else if (!timeExists) {
+    /* Free class: the teacher earns the time as time-bank credit. */
+    await db.prepare("INSERT INTO time_entries(person_id,gid,topic,minutes,kind) VALUES(?,?,?,?,'earn')").bind(r.teacher_id, r.gid, r.topic, mins).run();
+  }
+  await db.prepare("UPDATE payments SET escrow_status='Released' WHERE gid=?").bind(r.gid).run();
+  /* Service properly received: the other teachers for this help are
+     removed for good. */
+  await deleteSiblingsFinal(db, r);
+  const autoNote = auto ? ' (auto-released: the student did not respond within 7 days)' : '';
+  if (r.pay_with === 'time' || Number(r.amount_bdt) <= 0) {
+    await notify(db, r.teacher_id, '⏳ Class done — ' + mins + ' minutes of time credit added to your time bank (' + r.subject + ').' + autoNote, r.gid);
+  } else {
+    await notify(db, r.teacher_id, '💰 Class done — BDT ' + r.amount_bdt + ' added to your wallet (' + r.subject + ').' + autoNote, r.gid);
+  }
+}
+
+/* Auto-release (user rule, 3 Dec 2026): a finished session the student
+   neither marks Done nor refunds must not hold the teacher's payment
+   forever. Reminder on day 1 and day 5 after the session ends; on
+   day 7 the payment releases to the teacher exactly as a Done would.
+   Runs lazily, like sweepStale. */
+async function sweepAutoRelease(db) {
+  const rows = (await db.prepare("SELECT * FROM tuition_requests WHERE status IN ('Confirm','Ongoing')").all()).results;
+  for (const r of rows) {
+    const end = sessionEndMs(r);
+    if (!end) continue;
+    const ageDays = (Date.now() - end) / 86400000;
+    if (ageDays < 1) continue;
+    if (ageDays >= 7) {
+      /* Money safety: never auto-release an unverified payment. */
+      if (r.pay_with !== 'time' && Number(r.amount_bdt) > 0) {
+        const pay = await db.prepare('SELECT verified, escrow_status FROM payments WHERE gid=? ORDER BY id DESC LIMIT 1').bind(r.gid).first();
+        if (!pay || !pay.verified || pay.escrow_status !== 'Held') continue;
+      }
+      await db.prepare('UPDATE tuition_requests SET auto_released=1 WHERE gid=?').bind(r.gid).run();
+      await settleDone(db, r, true);
+      await notify(db, r.student_id, '⏰ Your ' + r.subject + ' session was auto-released to the teacher: 7 days passed without Done or a refund request. Your new requests and classes are open again.', r.gid);
+      await notify(db, 1, '⏰ Auto-release: ' + r.subject + ' class (GID ' + r.gid + ') released to the teacher after 7 days without a student response.', r.gid);
+    } else if (ageDays >= 5 && !r.resolve_reminded5) {
+      await db.prepare('UPDATE tuition_requests SET resolve_reminded5=1, resolve_reminded1=1 WHERE gid=?').bind(r.gid).run();
+      await notify(db, r.student_id, '⚠️ Your ' + r.subject + ' session finished 5 days ago. Mark it Done, or refund it with a reason — in 2 days the payment releases to the teacher automatically.', r.gid);
+    } else if (ageDays >= 1 && !r.resolve_reminded1) {
+      await db.prepare('UPDATE tuition_requests SET resolve_reminded1=1 WHERE gid=?').bind(r.gid).run();
+      await notify(db, r.student_id, '⏰ Your ' + r.subject + ' session is finished. Please mark it Done, or refund it with a reason. If you do nothing, the payment releases to the teacher automatically 7 days after the session.', r.gid);
+    }
+  }
+}
+
 async function sweepStale(db) {
   const stale = (await db.prepare(`SELECT r.* FROM tuition_requests r
     WHERE r.status='Pending' AND r.created_at < datetime('now','-7 days')
@@ -722,6 +805,7 @@ const routes = {
     const b = await body(request);
     if (!b.teacher_id || !b.subject || !b.topic) return send({ error: 'teacher_id, subject and topic are required' }, 400);
     if (Number(b.teacher_id) === me.id) return send({ error: 'You cannot request yourself as teacher' }, 400);
+    await sweepAutoRelease(db);
     const un = await unresolvedClass(db, me.id);
     if (un) return send({ error: unresolvedMsg(un), unresolved_gid: un.gid }, 403);
     const t = await db.prepare('SELECT * FROM registered_people WHERE id=?').bind(b.teacher_id).first();
@@ -850,35 +934,12 @@ const routes = {
       const pay = await db.prepare('SELECT verified, escrow_status FROM payments WHERE gid=? ORDER BY id DESC LIMIT 1').bind(r.gid).first();
       if (!pay || !pay.verified || pay.escrow_status !== 'Held') return send({ error: 'Payment not verified yet — the class cannot be marked Done before microedu verifies the bKash payment' }, 400);
     }
-    await db.prepare('UPDATE tuition_requests SET status=? WHERE gid=?').bind(next, r.gid).run();
-    if (next === 'Confirm') { await db.prepare("UPDATE payments SET status='Confirm', escrow_status='Held' WHERE gid=?").bind(r.gid).run(); await holdSiblings(db, r); }
     if (next === 'Done') {
-      const mins = Math.round((Number(r.hours) || 1) * 60);
-      const timeExists = await db.prepare("SELECT 1 AS x FROM time_entries WHERE gid=? AND kind='earn'").bind(r.gid).first();
-      if (r.pay_with === 'time') {
-        /* Time-paid class: the student's time credit moves to the teacher. */
-        if (!timeExists) {
-          await db.prepare("INSERT INTO time_entries(person_id,gid,topic,minutes,kind) VALUES(?,?,?,?,'earn')").bind(r.teacher_id, r.gid, r.topic, mins).run();
-          await db.prepare("INSERT INTO time_entries(person_id,gid,topic,minutes,kind) VALUES(?,?,?,?,'spend')").bind(r.student_id, r.gid, r.topic, -mins).run();
-        }
-      } else if (Number(r.amount_bdt) > 0) {
-        const exists = await db.prepare("SELECT 1 AS x FROM wallet_entries WHERE gid=? AND kind='credit'").bind(r.gid).first();
-        if (!exists) await db.prepare("INSERT INTO wallet_entries(person_id,gid,topic,amount_bdt,kind) VALUES(?,?,?,?,'credit')")
-          .bind(r.teacher_id, r.gid, r.topic, r.amount_bdt).run();
-      } else if (!timeExists) {
-        /* Free class: the teacher earns the time as time-bank credit. */
-        await db.prepare("INSERT INTO time_entries(person_id,gid,topic,minutes,kind) VALUES(?,?,?,?,'earn')").bind(r.teacher_id, r.gid, r.topic, mins).run();
-      }
-      await db.prepare("UPDATE payments SET escrow_status='Released' WHERE gid=?").bind(r.gid).run();
-      /* Service properly received: the other teachers for this help are
-         removed for good. */
-      await deleteSiblingsFinal(db, r);
-      if (r.pay_with === 'time' || Number(r.amount_bdt) <= 0) {
-        await notify(db, r.teacher_id, '⏳ Class done — ' + mins + ' minutes of time credit added to your time bank (' + r.subject + ').', r.gid);
-      } else {
-        await notify(db, r.teacher_id, '💰 Class done — BDT ' + r.amount_bdt + ' added to your wallet (' + r.subject + ').', r.gid);
-      }
+      await settleDone(db, r, false);
+    } else {
+      await db.prepare('UPDATE tuition_requests SET status=? WHERE gid=?').bind(next, r.gid).run();
     }
+    if (next === 'Confirm') { await db.prepare("UPDATE payments SET status='Confirm', escrow_status='Held' WHERE gid=?").bind(r.gid).run(); await holdSiblings(db, r); }
     const updated = await db.prepare('SELECT * FROM tuition_requests WHERE gid=?').bind(r.gid).first();
     return send({ request: stripLink(updated) }, 200);
   },
@@ -926,6 +987,7 @@ const routes = {
     if (!r) return send({ error: 'Request not found' }, 404);
     if (r.student_id !== me.id && r.teacher_id !== me.id) return send({ error: 'Only this class\u2019s student and teacher can join it' }, 403);
     if (!['Confirm', 'Ongoing'].includes(r.status)) return send({ error: 'Class is not confirmed yet' }, 403);
+    await sweepAutoRelease(db);
     /* Completion gate: a student with a finished-but-unclosed session
        cannot attend other classes until they mark Done or refund with a
        reason. Joining that same class follows the normal window rules
@@ -973,7 +1035,7 @@ const routes = {
     const b = await body(request);
     const r = await db.prepare('SELECT * FROM tuition_requests WHERE gid=?').bind(b.gid || '').first();
     if (!r) return send({ error: 'Request not found' }, 404);
-    await db.prepare("UPDATE tuition_requests SET extension_status='Approved' WHERE gid=? AND extension_status='Requested'").bind(r.gid).run();
+    await db.prepare("UPDATE tuition_requests SET extension_status='Approved', resolve_reminded1=0, resolve_reminded5=0 WHERE gid=? AND extension_status='Requested'").bind(r.gid).run();
     const updated = await db.prepare('SELECT * FROM tuition_requests WHERE gid=?').bind(r.gid).first();
     return send({ request: stripLink(updated) }, 200);
   },
@@ -1187,6 +1249,7 @@ const routes = {
   'GET /api/my-requests': async (request, db) => {
     const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
     await sweepStale(db);
+    await sweepAutoRelease(db);
     const enrich = async rows => {
       const out = [];
       for (const r of rows) {
