@@ -1206,7 +1206,7 @@ async function loadPeople() {
   try {
     const d = await api('/api/people');
     setText('peopleCounts', `Total members: ${d.total} · Teachers: ${d.counts.teachers} · Teach for time exchange: ${d.counts.time_teachers}`);
-    setHtml('peopleBody', d.people.map(p => `<tr><td>${p.id}</td><td>${p.cv && Number(p.cv.teacher_ready || 0) ? '👩‍🏫 Teacher' : 'Member'}</td><td>${!p.anonymous && p.photo_data ? `<img class="thumb" src="${p.photo_data}" alt=""> ` : ''}${esc(displayName(p))}</td><td>${esc(p.email || '—')}</td><td>${esc(p.cv?.education || '')}</td><td>${esc(p.cv?.university || '')}</td><td>${esc(p.cv?.profession || '')}</td><td>${esc(p.cv?.experience || '')}</td><td>${p.subscription ? esc(p.subscription.plan) + ' (' + esc(p.subscription.status) + ')' : ''}</td></tr>`).join(''));
+    setHtml('peopleBody', d.people.map(p => `<tr><td data-label="${L({ en: 'ID', bn: 'আইডি' })}">${p.id}</td><td data-label="${L({ en: 'Type', bn: 'ধরন' })}">${p.cv && Number(p.cv.teacher_ready || 0) ? '👩‍🏫 Teacher' : 'Member'}</td><td data-label="${L({ en: 'Name', bn: 'নাম' })}">${!p.anonymous && p.photo_data ? `<img class="thumb" src="${p.photo_data}" alt=""> ` : ''}${esc(displayName(p))}</td><td data-label="${L({ en: 'Email', bn: 'ইমেইল' })}">${esc(p.email || '—')}</td><td data-label="${L({ en: 'Education', bn: 'শিক্ষা' })}">${esc(p.cv?.education || '')}</td><td data-label="${L({ en: 'University', bn: 'বিশ্ববিদ্যালয়' })}">${esc(p.cv?.university || '')}</td><td data-label="${L({ en: 'Profession', bn: 'পেশা' })}">${esc(p.cv?.profession || '')}</td><td data-label="${L({ en: 'Experience', bn: 'অভিজ্ঞতা' })}">${esc(p.cv?.experience || '')}</td><td data-label="${L({ en: 'Subscription', bn: 'সাবস্ক্রিপশন' })}">${p.subscription ? esc(p.subscription.plan) + ' (' + esc(p.subscription.status) + ')' : ''}</td></tr>`).join(''));
     hideEl('peopleSignin'); hideEl('peopleCard', false);
   } catch (e) {
     /* Signed out: the list stays hidden behind a sign-in prompt
@@ -1481,6 +1481,7 @@ function rerenderDynamic() {
     if (st && !st.classList.contains('hidden') && $('suggestBtn')) $('suggestBtn').click();
     const ts = $('tSearch');
     if (ts && ts.value) ts.dispatchEvent(new Event('input'));
+    if ($('peopleBody')) loadPeople();
   } catch (e) { /* page without these regions */ }
 }
 captureOriginals();

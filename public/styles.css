@@ -104,6 +104,7 @@ a{color:var(--teal);text-decoration:none}
 .card h3{font-size:19px}
 label{display:block;font-size:13.5px;font-weight:700;color:var(--ink);margin:13px 0 6px}
 input,select,textarea{width:100%;font:inherit;font-size:15px;color:var(--ink);padding:12px 14px;border:1.5px solid #e2e6ec;border-radius:10px;background:#fcfdfe;outline:none;transition:.15s}
+input[type="radio"],input[type="checkbox"]{width:auto;padding:0}
 input:focus,select:focus,textarea:focus{border-color:var(--teal);background:#fff;box-shadow:0 0 0 3px rgba(14,124,134,.14)}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .msg{margin-top:12px;font-weight:700;font-size:14.5px;min-height:20px}
@@ -119,8 +120,8 @@ input:focus,select:focus,textarea:focus{border-color:var(--teal);background:#fff
 .rolepick button:hover{border-color:var(--teal)}
 .rolepick button.sel{border-color:var(--teal);background:var(--teal-soft);color:var(--teal-dark);box-shadow:0 0 0 3px rgba(14,124,134,.12)}
 .optgroup{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-.optgroup label{margin:0}
-.optgroup input{position:absolute;opacity:0;pointer-events:none}
+.optgroup label{margin:0;position:relative}
+.optgroup input{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none;margin:0}
 .optgroup .opt{display:block;border:1.5px solid #e2e6ec;border-radius:12px;padding:12px 14px;cursor:pointer;font-weight:700;color:var(--ink);font-size:14.5px;background:#fff;transition:.15s}
 .optgroup .opt small{display:block;font-weight:600;color:var(--muted);font-size:12.5px;margin-top:2px}
 .optgroup input:checked+.opt{border-color:var(--teal);background:var(--teal-soft);color:var(--teal-dark);box-shadow:0 0 0 3px rgba(14,124,134,.12)}
@@ -248,7 +249,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--teal);background:#fff
 .table-scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:14px;min-width:760px}
 th{text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:10px;border-bottom:2px solid var(--border)}
-td{padding:10px;border-bottom:1px solid #eef0f3;color:var(--ink)}
+td{padding:10px;border-bottom:1px solid #eef0f3;color:var(--ink);overflow-wrap:break-word}
 tbody tr:hover{background:#fafbfc}
 
 /* cta + footer */
@@ -448,7 +449,18 @@ img { max-width: 100%; }
   .hero h1 { font-size: 33px; }
   .req-card .btn { flex: 1 1 auto; }
   .faq-item h3 { font-size: 17px; }
-  table { display: block; overflow-x: auto; }
+  table { min-width: 0; }
+  .req-card, .t-card { overflow-wrap: break-word; }
+  /* Registered-people table becomes stacked person cards on phones —
+     no column is ever outside the screen. */
+  #peopleCard .table-scroll { overflow-x: visible; }
+  #peopleCard thead { display: none; }
+  #peopleCard table, #peopleCard tbody, #peopleCard tr, #peopleCard td { display: block; width: 100%; }
+  #peopleCard tr { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; background: #fff; }
+  #peopleCard td { border: none; padding: 3px 0; display: flex; gap: 10px; align-items: baseline; }
+  #peopleCard td::before { content: attr(data-label); font-weight: 700; color: var(--muted); min-width: 104px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; flex: none; }
+  #peopleCard td:empty { display: none; }
+  #peopleCard td:nth-child(3) { font-weight: 800; color: var(--ink); }
 }
 
 /* Mobile header + tap-target fixes (360px phones) */
