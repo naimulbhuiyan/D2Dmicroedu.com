@@ -385,3 +385,8 @@ button.bell{background:none;border:none;cursor:pointer;padding:0;font-size:19px}
 .req-card.busy { opacity: .75; }
 .busy-note { color: var(--orange); font-weight: 700; }
 button:disabled { opacity: .55; cursor: wait; }
+
+/* Dual role: one account learns and teaches — badges on the view switch
+   show what waits under each hat. */
+.tog-badge { background: var(--orange); color: #fff; border-radius: 999px; padding: 0 7px; font-size: 12px; font-weight: 800; vertical-align: 2px; }
+.dual-note { margin: 6px 2px 0; font-size: 13.5px; }

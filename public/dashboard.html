@@ -101,9 +101,10 @@
 
       <div id="dashMain" class="hidden">
       <div class="dash-toggle" id="dashToggle">
-        <button type="button" id="viewStudent" class="sel" data-i18n="viewStudentBtn">🎓 As Student</button>
-        <button type="button" id="viewTeacher" data-i18n="viewTeacherBtn">👩‍🏫 As Teacher</button>
+        <button type="button" id="viewStudent" class="sel"><span data-i18n="viewStudentBtn">🎓 As Student</span> <span class="tog-badge hidden" id="togStudentBadge"></span></button>
+        <button type="button" id="viewTeacher"><span data-i18n="viewTeacherBtn">👩‍🏫 As Teacher</span> <span class="tog-badge hidden" id="togTeacherBadge"></span></button>
       </div>
+      <p class="muted dual-note" data-i18n="dualRoleNote">One account — learn and teach. Anyone can be a student or a teacher here; switch anytime.</p>
       <!-- Activity flow: shown only while signed in AND an active service
            (a Pending / Confirm / Ongoing request) exists for this view.
            Each step is a link to where that activity lives, so the member
@@ -136,25 +137,6 @@
         <div class="flow-steps" id="flowSteps"></div>
         <p class="flow-links"><a href="activity" data-i18n="flowFull">See the full activity flow →</a> &nbsp;·&nbsp; <a href="#myReqCard" id="flowAllLink" data-i18n="flowAllReq">All my requests →</a></p>
       </div>
-      <div class="grid two">
-        <div class="card">
-          <h3>⏳ <span data-i18n="timeBankTitle">My time bank</span></h3>
-          <p class="wallet-bal"><span data-i18n="lblTimeBalance">Time credit:</span> <b id="tbBalance">0 min</b></p>
-          <p class="muted" data-i18n="timeBankNote">Teach a free class and the time lands here. Spend it learning from teachers who accept time exchange.</p>
-          <p class="muted" data-i18n="timeBankNote2">Time credit: 1 free class hour = 60 minutes earned. Spend it only with teachers who accept time exchange.</p>
-          <div id="tbEntries"></div>
-        </div>
-        <div class="card" id="walletCard">
-          <h3>💼 <span data-i18n="walletTitle">My wallet</span> <span class="muted" data-i18n="forTeachers">(teachers)</span></h3>
-          <p class="wallet-bal"><span data-i18n="lblBalance">Balance:</span> <b id="wBalance">BDT 0</b></p>
-          <p class="muted" data-i18n="walletNote">Held = money microedu is keeping safe until the class is Done. Released = paid to the teacher. Refunded = sent back to the student.</p>
-          <div id="wEntries"></div>
-          <div class="row"><div><label data-i18n="lblWithdrawAmt">Withdraw amount (BDT)</label><input id="wAmt" type="number" min="1" placeholder="500"></div></div>
-          <p><button class="btn btn-primary" id="wBtn" data-i18n="withdrawBtn">Withdraw</button></p>
-          <div class="msg" id="wMsg"></div>
-        </div>
-        
-      </div>
       <div class="card narrow hidden" id="teacherCard">
         <h3 data-i18n="teacherCardTitle">👩‍🏫 Teacher profile</h3>
         <p class="muted" data-i18n="teacherCardNote">Every field is required — teachers carry responsibility for their students. Once saved, you appear in the teacher list with your own rate. There is no price ceiling: charge hourly, by bidding, or teach completely free.</p>
@@ -180,6 +162,25 @@
           <div class="msg" id="teacherMsg"></div>
         </form>
         </div>
+      </div>
+      <div class="grid two">
+        <div class="card">
+          <h3>⏳ <span data-i18n="timeBankTitle">My time bank</span></h3>
+          <p class="wallet-bal"><span data-i18n="lblTimeBalance">Time credit:</span> <b id="tbBalance">0 min</b></p>
+          <p class="muted" data-i18n="timeBankNote">Teach a free class and the time lands here. Spend it learning from teachers who accept time exchange.</p>
+          <p class="muted" data-i18n="timeBankNote2">Time credit: 1 free class hour = 60 minutes earned. Spend it only with teachers who accept time exchange.</p>
+          <div id="tbEntries"></div>
+        </div>
+        <div class="card" id="walletCard">
+          <h3>💼 <span data-i18n="walletTitle">My wallet</span> <span class="muted" data-i18n="forTeachers">(teachers)</span></h3>
+          <p class="wallet-bal"><span data-i18n="lblBalance">Balance:</span> <b id="wBalance">BDT 0</b></p>
+          <p class="muted" data-i18n="walletNote">Held = money microedu is keeping safe until the class is Done. Released = paid to the teacher. Refunded = sent back to the student.</p>
+          <div id="wEntries"></div>
+          <div class="row"><div><label data-i18n="lblWithdrawAmt">Withdraw amount (BDT)</label><input id="wAmt" type="number" min="1" placeholder="500"></div></div>
+          <p><button class="btn btn-primary" id="wBtn" data-i18n="withdrawBtn">Withdraw</button></p>
+          <div class="msg" id="wMsg"></div>
+        </div>
+        
       </div>
       <div class="card narrow" id="feedbackCard">
         <h3 data-i18n="feedbackCardTitle">💬 Tell microedu</h3>

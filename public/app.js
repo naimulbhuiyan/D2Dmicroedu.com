@@ -719,18 +719,43 @@ function bannerState(r, teacher, nowMs) {
   }
   return null;
 }
+/* The banner looks at BOTH hats — anyone here can be a student and a
+   teacher with the same account, so the most urgent thing wins whichever
+   view is open, and its button switches to the right view first. */
+const BANNER_PRIORITY = { join: 0, answer: 1, pay: 2, confirm: 2, ongoing: 3, over: 4, starts: 5, verifying: 6, confirmed: 7, waitpay: 8, waitconfirm: 8, waiting: 8 };
 function renderBanner(d) {
   const bar = $('doNowBanner'); if (!bar) return;
-  const teacher = (localStorage.getItem('microedu_dash_view') || 'student') === 'teacher';
-  const list = d ? (teacher ? d.asTeacher : d.asStudent) || [] : [];
-  const active = list.filter(r => ['Pending', 'Confirm', 'Ongoing'].includes(r.status) && !(r.on_hold_until && new Date(r.on_hold_until) > new Date()));
-  const st = active.length ? bannerState(active[0], teacher) : null;
+  const curTeacher = (localStorage.getItem('microedu_dash_view') || 'student') === 'teacher';
+  if (!d) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+  const held = r => r.on_hold_until && new Date(r.on_hold_until) > new Date();
+  const cands = [];
+  for (const [list, teacher] of [[d.asStudent || [], false], [d.asTeacher || [], true]])
+    for (const r of list) {
+      if (!['Pending', 'Confirm', 'Ongoing'].includes(r.status) || held(r)) continue;
+      const st = bannerState(r, teacher);
+      if (st) cands.push({ ...st, view: teacher ? 'teacher' : 'student', prio: BANNER_PRIORITY[st.kind] ?? 9, start: r.class_start ? Date.parse(r.class_start) : Infinity });
+    }
+  cands.sort((a, b) => a.prio - b.prio || ((a.view === 'teacher') === curTeacher ? -1 : 1) || a.start - b.start);
+  const st = cands[0];
   if (!st) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+  const sameView = (st.view === 'teacher') === curTeacher;
   const act = st.mode === 'join'
     ? `<button class="btn btn-orange btn-sm" type="button" onclick="joinClass('${esc(st.gid)}')">${esc(L(st.action))}</button>`
-    : `<a class="btn btn-primary btn-sm" href="#req-${esc(st.gid)}" onclick="flashReq(event,'${esc(st.gid)}')">${esc(L(st.action))}</a>`;
-  bar.innerHTML = `<b>👉 ${esc(L(st.text))}</b> ${act}`;
+    : sameView
+      ? `<a class="btn btn-primary btn-sm" href="#req-${esc(st.gid)}" onclick="flashReq(event,'${esc(st.gid)}')">${esc(L(st.action))}</a>`
+      : `<button class="btn btn-primary btn-sm" type="button" onclick="goToReqView('${st.view}','${esc(st.gid)}')">${esc(L(st.action))}</button>`;
+  bar.innerHTML = `<b>${st.view === 'teacher' ? '👩‍🏫' : '🎓'} ${esc(L(st.text))}</b> ${act}`;
   bar.classList.remove('hidden');
+}
+window.goToReqView = (view, gid) => { setDashView(view); setTimeout(() => goToReq(null, gid), 90); };
+/* Badges on the As Student / As Teacher switch: how much is waiting
+   under each hat, so a member who does both never misses the other side. */
+function updateToggleBadges(d) {
+  const set = (id, n) => { const el = $(id); if (!el) return; el.textContent = n; el.classList.toggle('hidden', !n); };
+  if (!d) { set('togStudentBadge', 0); set('togTeacherBadge', 0); return; }
+  const held = r => r.on_hold_until && new Date(r.on_hold_until) > new Date();
+  set('togStudentBadge', (d.asStudent || []).filter(r => !held(r) && studentGroup(r) === 0).length);
+  set('togTeacherBadge', (d.asTeacher || []).filter(r => r.status === 'Pending' && !held(r) && r.teacher_response !== 'Accepted' && r.teacher_response !== 'Declined').length);
 }
 let lastMineData = null;
 function flowStage(r) {
@@ -920,6 +945,7 @@ async function loadMine() {
     applyDashView();
     renderFlow(d);
     renderBanner(d);
+    updateToggleBadges(d);
     prefillSenderInputs();
     loadMyRating();
     const goGid = sessionStorage.getItem('microedu_goto');
@@ -1282,6 +1308,7 @@ const BN = {
   lblClassTime: 'ক্লাসের তারিখ ও সময়', joinNote: 'ক্লাসের লিংক লুকানো থাকে — আপনি ও আপনার শিক্ষক শুধু এই সময়ে Join Class বোতাম দিয়ে ঢুকতে পারবেন।',
   adminTitle: '🛡️ microedu অ্যাডমিন', adminExtTitle: '⏱️ সময় বাড়ানোর অনুরোধ',
   settingsTitle: '⚙️ সেটিংস — আমার তথ্য, পাসওয়ার্ড ও গোপনীয়তা',
+  dualRoleNote: 'একটি অ্যাকাউন্ট — শিখুন ও পড়ান। এখানে যে কেউ শিক্ষার্থী বা শিক্ষক হতে পারেন; যেকোনো সময় বদলে নিন।',
   feedbackCardTitle: '💬 microedu-কে বলুন', feedbackCardNote: 'শেষ হওয়া ক্লাসের রেটিং উপরের কার্ড থেকেই দিন — অথবা যেকোনো বিষয়ে এখানে microedu-কে লিখুন। ক্লাসে সমস্যা? জানালে সম্পূর্ণ টাকা ফেরত পাবেন।', lblGidOpt: 'ক্লাস GID (ঐচ্ছিক)',
   lblEmailOrId: 'ইমেইল অথবা মেম্বার আইডি', phEmailOrId: 'you@example.com অথবা 5',
   forgotLink: 'পাসওয়ার্ড ভুলে গেছেন?', forgotTitle: '🔑 পাসওয়ার্ড ভুলে গেছেন?',
