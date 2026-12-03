@@ -364,6 +364,16 @@ const pubPublic = p => {
   return v;
 };
 
+/* Teacher-card view (suggestions, name search): qualifications and track
+   record only — never contact details. Contact happens through the
+   request flow and microedu, not by handing out emails and phones. */
+const pubCard = p => {
+  const v = pubPublic(p);
+  if (!v) return v;
+  const { email, phone, mobile, picture, ...rest } = v;
+  return rest;
+};
+
 // Returns undefined (not null) when absent, mirroring the Node server's JSON shape.
 async function cvOf(db, id) {
   return (await db.prepare('SELECT * FROM cv_details WHERE person_id=?').bind(id).first()) || undefined;
@@ -450,7 +460,11 @@ const routes = {
   'POST /api/register': async (request, db) => {
     const b = await body(request);
     for (const f of ['name', 'email', 'password']) if (!b[f]) return send({ error: 'Missing field: ' + f }, 400);
-    if (await db.prepare('SELECT 1 AS x FROM registered_people WHERE email=?').bind(b.email).first())
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.email).trim())) return send({ error: 'Please enter a valid email address' }, 400);
+    if (String(b.password).length < 6) return send({ error: 'Password must be at least 6 characters' }, 400);
+    /* One account per email, however the capital letters are typed —
+       sign-in matches emails case-insensitively, so registration must too. */
+    if (await db.prepare('SELECT 1 AS x FROM registered_people WHERE LOWER(email)=LOWER(?)').bind(String(b.email).trim()).first())
       return send({ error: 'Email already registered' }, 409);
     const photoMode = ['personal', 'group', 'anonymous'].includes(b.photo_mode) ? b.photo_mode : 'personal';
     const photoData = photoMode !== 'anonymous' && typeof b.photo_data === 'string' && b.photo_data.startsWith('data:image/') && b.photo_data.length <= 500000 ? b.photo_data : null;
@@ -619,9 +633,12 @@ const routes = {
   },
 
   'GET /api/teachers': async (request, db) => {
+    /* Powers the I Need Help name search — signed-in members only, and
+       contact details are never included (see pubCard). */
+    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
     const rows = (await db.prepare('SELECT p.* FROM registered_people p JOIN cv_details c ON c.person_id=p.id WHERE c.teacher_ready=1 ORDER BY p.id').all()).results;
     const teachers = [];
-    for (const p of rows) teachers.push({ ...pubPublic(p), cv: await cvOf(db, p.id), ...(await teacherStats(db, p.id)) });
+    for (const p of rows) teachers.push({ ...pubCard(p), cv: await cvOf(db, p.id), ...(await teacherStats(db, p.id)) });
     return send({ teachers }, 200);
   },
 
@@ -649,6 +666,7 @@ const routes = {
     const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
     const b = await body(request);
     if (!b.teacher_id || !b.subject || !b.topic) return send({ error: 'teacher_id, subject and topic are required' }, 400);
+    if (Number(b.teacher_id) === me.id) return send({ error: 'You cannot request yourself as teacher' }, 400);
     const t = await db.prepare('SELECT * FROM registered_people WHERE id=?').bind(b.teacher_id).first();
     const cv = t ? await cvOf(db, t.id) : null;
     if (!t || !cv || !cv.teacher_ready) return send({ error: 'Teacher not found' }, 404);
@@ -751,12 +769,28 @@ const routes = {
     if (!r) return send({ error: 'Request not found' }, 404);
     const next = b.status || 'Confirm';
     if (!['Confirm', 'Ongoing', 'Done'].includes(next)) return send({ error: 'status must be Confirm, Ongoing or Done' }, 400);
+    /* Escrow rule: only the STUDENT of this class moves it forward —
+       confirms payment (free/time), starts it, and marks it Done, which
+       is what releases the held money to the teacher. The teacher can
+       never release their own payment. */
+    if (r.student_id !== me.id) return send({ error: 'Only the student of this class can do this' }, 403);
     /* The cycle: teacher accepts first, then the student confirms payment. */
     if (next === 'Confirm' && r.teacher_response !== 'Accepted') return send({ error: 'The teacher has not accepted this request yet' }, 400);
     /* Money classes are paid in advance by bKash and confirmed only when
        microedu verifies the TrxID — a direct Confirm would skip the real
        payment. Free classes and time-bank classes still confirm here. */
     if (next === 'Confirm' && r.pay_with !== 'time' && Number(r.amount_bdt) > 0) return send({ error: 'Pay by bKash first — microedu will verify your payment and confirm the class.' }, 400);
+    /* Steps move forward in order only: Confirm from Pending, Ongoing
+       from Confirm, Done from Confirm/Ongoing. A Done can never jump
+       over payment, and a cancelled/refunded booking can never be
+       marked Done (which would pay the teacher after a refund). */
+    if (next === 'Confirm' && r.status !== 'Pending') return send({ error: 'This class is not waiting for payment confirmation' }, 400);
+    if (next === 'Ongoing' && r.status !== 'Confirm') return send({ error: 'Confirm the class first, then start it' }, 400);
+    if (next === 'Done' && !['Confirm', 'Ongoing'].includes(r.status)) return send({ error: 'This class cannot be marked Done now' }, 400);
+    if (next === 'Done' && r.pay_with !== 'time' && Number(r.amount_bdt) > 0) {
+      const pay = await db.prepare('SELECT verified, escrow_status FROM payments WHERE gid=? ORDER BY id DESC LIMIT 1').bind(r.gid).first();
+      if (!pay || !pay.verified || pay.escrow_status !== 'Held') return send({ error: 'Payment not verified yet — the class cannot be marked Done before microedu verifies the bKash payment' }, 400);
+    }
     await db.prepare('UPDATE tuition_requests SET status=? WHERE gid=?').bind(next, r.gid).run();
     if (next === 'Confirm') { await db.prepare("UPDATE payments SET status='Confirm', escrow_status='Held' WHERE gid=?").bind(r.gid).run(); await holdSiblings(db, r); }
     if (next === 'Done') {
@@ -801,6 +835,7 @@ const routes = {
     if (!r) return send({ error: 'Request not found' }, 404);
     if (r.teacher_id !== me.id) return send({ error: 'Only the teacher of this request can answer it' }, 403);
     if (r.status !== 'Pending') return send({ error: 'This request is no longer waiting for an answer' }, 400);
+    if (r.teacher_response === 'Accepted' || r.teacher_response === 'Declined') return send({ error: 'You have already answered this request' }, 400);
     if (onHold(r)) return send({ error: 'This request is on hold for a day — the student is trying another teacher for this help first' }, 400);
     if (!['Accepted', 'Declined'].includes(b.response)) return send({ error: 'response must be Accepted or Declined' }, 400);
     if (b.response === 'Declined') {
@@ -850,6 +885,8 @@ const routes = {
     const r = await db.prepare('SELECT * FROM tuition_requests WHERE gid=?').bind(b.gid || '').first();
     if (!r) return send({ error: 'Request not found' }, 404);
     if (r.student_id !== me.id && r.teacher_id !== me.id) return send({ error: 'Only this class\u2019s student and teacher can ask for more time' }, 403);
+    /* Extra time only makes sense for a live, confirmed class. */
+    if (!['Confirm', 'Ongoing'].includes(r.status)) return send({ error: 'Only a confirmed class can ask for more time' }, 400);
     const mins = [30, 60].includes(Number(b.minutes)) ? Number(b.minutes) : 30;
     await db.prepare("UPDATE tuition_requests SET extension_status='Requested', extension_minutes=? WHERE gid=?").bind(mins, r.gid).run();
     const updated = await db.prepare('SELECT * FROM tuition_requests WHERE gid=?').bind(r.gid).first();
@@ -887,6 +924,9 @@ const routes = {
     if (!pay || pay.escrow_status !== 'Held') return send({ error: 'Only money held with microedu can be refunded' }, 400);
     await db.prepare("UPDATE payments SET escrow_status='Refunded' WHERE gid=?").bind(r.gid).run();
     await db.prepare("UPDATE tuition_requests SET status='Cancelled' WHERE gid=?").bind(r.gid).run();
+    /* The teacher hears about it too — their class is cancelled and the
+       held money went back to the student. */
+    await notify(db, r.teacher_id, '↩️ The held payment for your class (' + r.subject + ' · ' + r.topic + ') was refunded to the student and the booking is cancelled.', r.gid);
     /* Issue raised against the chosen teacher: the other teachers for this
        help become active again immediately. */
     await clearSiblingHolds(db, r);
@@ -966,6 +1006,16 @@ const routes = {
     const b = await body(request);
     const ranking = b.ranking ? Number(b.ranking) : null;
     if (ranking !== null && (ranking < 1 || ranking > 5)) return send({ error: 'Ranking must be 1 to 5 stars' }, 400);
+    /* A rating tied to a class (gid) is the class student's verdict after
+       the class is Done — nobody else can rate it, and a class that does
+       not exist cannot be rated. General feedback without a gid (the
+       site feedback form) stays open to any signed-in member. */
+    if (b.gid) {
+      const r = await db.prepare('SELECT * FROM tuition_requests WHERE gid=?').bind(b.gid).first();
+      if (!r) return send({ error: 'Class not found' }, 404);
+      if (r.student_id !== me.id) return send({ error: 'Only the student of this class can rate it' }, 403);
+      if (r.status !== 'Done') return send({ error: 'You can rate this class after it is done' }, 400);
+    }
     const existing = b.gid ? await db.prepare('SELECT * FROM feedback_evaluation WHERE person_id=? AND gid=?').bind(me.id, b.gid).first() : null;
     if (existing) {
       await db.prepare('UPDATE feedback_evaluation SET comment=?, ranking=?, complain=? WHERE id=?').bind(b.comment || null, ranking, b.complain || null, existing.id).run();
@@ -988,6 +1038,9 @@ const routes = {
      (subject, topic, chapter, level) against each teacher's subjects,
      speciality and expertise; best matches first, then lower rate. */
   'GET /api/suggest': async (request, db) => {
+    /* Suggestions are for signed-in learners (the I Need Help flow signs
+       visitors in first), and cards never carry contact details. */
+    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
     const q = new URL(request.url).searchParams;
     const words = [...new Set(((q.get('subject') || '') + ' ' + (q.get('topic') || '') + ' ' + (q.get('chapter') || '')).toLowerCase().split(/[^a-z0-9\u0980-\u09FF]+/).filter(w => w.length >= 3))];
     const level = (q.get('level') || '').toLowerCase().trim();
@@ -999,7 +1052,7 @@ const routes = {
       const matched = words.filter(w => hay.includes(w));
       let score = matched.length;
       if (level && (cv.level || '').toLowerCase().includes(level)) score += 2;
-      scored.push({ ...pubPublic(p), cv, match_score: score, matched, ...(await teacherStats(db, p.id)) });
+      scored.push({ ...pubCard(p), cv, match_score: score, matched, ...(await teacherStats(db, p.id)) });
     }
     scored.sort((a, b) => b.match_score - a.match_score || (Number(a.cv.rate_bdt_per_hour) || 0) - (Number(b.cv.rate_bdt_per_hour) || 0));
     return send({ teachers: scored.slice(0, 6) }, 200);
