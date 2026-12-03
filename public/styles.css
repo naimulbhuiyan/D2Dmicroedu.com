@@ -464,7 +464,10 @@ img { max-width: 100%; }
 }
 
 /* Mobile header + tap-target fixes (360px phones) */
-html, body { overflow-x: hidden; }
+/* overflow-x:clip (not hidden): hidden on html/body turns the page into a
+   scroll container and, with overscroll-behavior, locks touch scrolling on
+   Android. clip prevents sideways overflow without that side effect. */
+html, body { overflow-x: hidden; overflow-x: clip; }
 .install-sec { padding-bottom: 72px; }
 @media (max-width: 820px) {
   .topbar-in { flex-wrap: wrap; row-gap: 6px; }
