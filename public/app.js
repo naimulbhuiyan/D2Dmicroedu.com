@@ -159,10 +159,25 @@ window.goHelp = () => { location.href = 'help'; };
 window.goTeach = () => {
   const c = $('teacherCard');
   if (!c) { location.href = 'dashboard#teacher'; return; }
-  c.classList.remove('hidden');
+  setDashView('teacher');
+  showTeacherForm(true);
   c.scrollIntoView({ behavior: 'smooth', block: 'start' });
   c.classList.add('flash');
   setTimeout(() => c.classList.remove('flash'), 2600);
+};
+/* Teacher profile card: a ready teacher sees a short summary with an
+   Edit button — the long form opens only when needed. A member who is
+   not a teacher yet sees the form directly ("Become a teacher"). */
+function showTeacherForm(show) {
+  const wrap = $('teacherFormWrap'), sum = $('teacherSummary');
+  if (wrap) wrap.classList.toggle('hidden', !show);
+  if (sum) sum.classList.toggle('hidden', show || !sum.innerHTML);
+}
+window.editTeacherProfile = () => {
+  setDashView('teacher');
+  showTeacherForm(true);
+  const c = $('teacherCard');
+  if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'start' }); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 2600); }
 };
 
 /* ---------- teacher profile (step 2: complete profile to teach) ---------- */
@@ -230,6 +245,7 @@ on('forgotForm', 'onsubmit', async e => {
 async function loadPwResets() {
   try {
     const d = await api('/api/password-resets');
+    adminCounts.pw = d.resets.length; updateAdminSummary();
     setHtml('pwResetList', d.resets.length ? d.resets.map(r => `<div class="req-card"><p><b>#${r.person_id} ${esc(r.name)}</b> · ${esc(r.email)}<br><span class="muted">Asked: ${esc(String(r.created_at || ''))}</span></p><p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="resetPw(${r.id})">Reset password to micro1234</button><button class="btn btn-ghost btn-sm" onclick="dismissPw(${r.id})">Dismiss</button></p></div>`).join('') : '<p class="muted">No password reset requests waiting.</p>');
   } catch (e) { /* not the admin */ }
 }
@@ -299,6 +315,7 @@ on('anonToggle', 'change', async e => {
 async function loadExtensions() {
   try {
     const d = await api('/api/extensions');
+    adminCounts.ext = d.extensions.length; updateAdminSummary();
     $('extList').innerHTML = d.extensions.length ? d.extensions.map(r => `<div class="req-card"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}<br>+${r.extension_minutes} min requested${r.class_start ? ' · Class: ' + esc(new Date(r.class_start).toLocaleString()) : ''}</p><button class="btn btn-primary btn-sm" onclick="approveExt('${r.gid}')">Approve +${r.extension_minutes} min</button></div>`).join('') : '<p class="muted">No extension requests waiting.</p>';
   } catch (e) { /* not the admin */ }
 }
@@ -312,7 +329,6 @@ function showProfile(p, cv) {
   hideEl('dashMain', false);
   const sf = $('signForm'); if (sf) sf.classList.add('hidden');
   prefillDetailsForm(p);
-  hideEl('teacherCard', false);
   fillPlans();
   if (p.id === 1) { hideEl('adminCard', false); loadExtensions(); loadPwResets(); loadVerify(); loadSubscribers(); }
   const isTeacher = !!(cv && Number(cv.teacher_ready || 0));
@@ -343,6 +359,16 @@ function showProfile(p, cv) {
     (isTeacher ? teacherDetails
       : `<div class="profile-next"><img src="/images/teacher.webp" alt=""><div class="profile-next-text"><b>Learn anything — or become a teacher</b><p>You can learn from any teacher with this account. To teach, complete your full profile; it takes only a few minutes.</p></div><button class="btn btn-primary" type="button" onclick="goTeach()">👩‍🏫 Become a teacher</button></div>`);
   prefillTeacherForm(cv);
+  /* Ready teachers get a one-line summary + Edit; the long form opens
+     only on Edit (or straight away for members becoming teachers). */
+  const tSum = $('teacherSummary');
+  if (tSum) {
+    if (isTeacher) {
+      tSum.innerHTML = `<p>👩‍🏫 <b>${L({ en: 'You are in the teacher list.', bn: 'আপনি শিক্ষক তালিকায় আছেন।' })}</b> ${esc(cv.subjects || '')} · ${esc(cv.level || '')} · ${esc(priceText(cv))}${Number(cv.accepts_time_exchange || 0) ? ' · ⏳ ' + L({ en: 'Accepts time exchange', bn: 'টাইম এক্সচেঞ্জে রাজি' }) : ''}</p><p><button class="btn btn-ghost btn-sm" type="button" onclick="editTeacherProfile()">✏️ ${L({ en: 'Edit my teacher profile', bn: 'আমার শিক্ষক প্রোফাইল সম্পাদনা করুন' })}</button></p>`;
+      showTeacherForm(false);
+    } else { tSum.innerHTML = ''; showTeacherForm(true); }
+  }
+  applyDashView();
   /* A typed-but-unsaved teacher profile survives a session timeout:
      the draft (saved on every keystroke) wins over the saved CV. */
   restoreTeacherDraft();
@@ -365,6 +391,7 @@ on('subJoinBtn', 'onclick', async () => {
 async function loadSubscribers() {
   try {
     const d = await api('/api/subscribers');
+    adminCounts.subs = d.subscribers.length; updateAdminSummary();
     setHtml('subsList', d.subscribers.length ? d.subscribers.map(s => `<p>📧 <b>${esc(s.email)}</b>${s.member_id ? ` — member #${s.member_id} ${esc(s.member_name || '')}` : ' — not a registered member yet'}<br><span class="muted">Joined: ${esc(fmtWhen(s.created_at))}</span></p>`).join('') : '<p class="muted">Nobody has subscribed yet.</p>');
   } catch (e) { /* not the admin */ }
 }
@@ -749,16 +776,65 @@ window.flashReq = (ev, gid) => {
 };
 function escrowLine(r) {
   if (r.pay_with === 'time') {
-    const t = { 'Held': ['held', 'Time credit reserved with microedu'], 'Released': ['released', 'Time credit given to the teacher'], 'Refunded': ['refunded', 'Time credit returned'] }[r.escrow_status] || ['unpaid', 'Time credit not reserved yet'];
+    const t = { 'Held': ['held', L({ en: 'Time credit reserved with microedu', bn: 'টাইম ক্রেডিট microedu-র কাছে সংরক্ষিত' })], 'Released': ['released', L({ en: 'Time credit given to the teacher', bn: 'টাইম ক্রেডিট শিক্ষককে দেওয়া হয়েছে' })], 'Refunded': ['refunded', L({ en: 'Time credit returned', bn: 'টাইম ক্রেডিট ফেরত দেওয়া হয়েছে' })] }[r.escrow_status] || ['unpaid', L({ en: 'Time credit not reserved yet', bn: 'টাইম ক্রেডিট এখনো সংরক্ষিত নয়' })];
     return `<span class="escrow ${t[0]}">⏳ ${fmtMins(Math.round((Number(r.hours) || 1) * 60))} · ${t[1]}</span>`;
   }
   if (Number(r.amount_bdt) === 0) {
     return r.escrow_status === 'Released'
-      ? `<span class="escrow released">🎁 Free class — teacher earned ${fmtMins(Math.round((Number(r.hours) || 1) * 60))} time credit</span>`
-      : '<span class="escrow held">🎁 Free class — no payment needed</span>';
+      ? `<span class="escrow released">🎁 ${L({ en: 'Free class — teacher earned', bn: 'ফ্রি ক্লাস — শিক্ষক পেয়েছেন' })} ${fmtMins(Math.round((Number(r.hours) || 1) * 60))} ${L({ en: 'time credit', bn: 'টাইম ক্রেডিট' })}</span>`
+      : `<span class="escrow held">🎁 ${L({ en: 'Free class — no payment needed', bn: 'ফ্রি ক্লাস — পেমেন্ট লাগবে না' })}</span>`;
   }
-  const m = { 'Held': ['held', 'Paid — held with microedu'], 'Released': ['released', 'Released to the teacher'], 'Refunded': ['refunded', 'Refunded to the student'] }[r.escrow_status] || ['unpaid', 'Not paid yet'];
+  /* TrxID submitted but not yet verified: say so, instead of the
+     confusing "Not paid yet" next to the verifying message. */
+  if (r.trxid && !Number(r.verified) && !Number(r.rejected) && r.status !== 'Done')
+    return `<span class="escrow held">🧾 BDT ${r.amount_bdt} · ${L({ en: 'Payment submitted — microedu is verifying it', bn: 'পেমেন্ট জমা হয়েছে — microedu যাচাই করছে' })}</span>`;
+  const m = { 'Held': ['held', L({ en: 'Paid — held safely with microedu', bn: 'পেমেন্ট হয়েছে — microedu-র কাছে নিরাপদে আছে' })], 'Released': ['released', L({ en: 'Released to the teacher', bn: 'শিক্ষককে দেওয়া হয়েছে' })], 'Refunded': ['refunded', L({ en: 'Refunded to the student', bn: 'ছাত্রকে ফেরত দেওয়া হয়েছে' })] }[r.escrow_status] || ['unpaid', L({ en: 'Not paid yet', bn: 'এখনো পেমেন্ট হয়নি' })];
   return `<span class="escrow ${m[0]}">💰 BDT ${r.amount_bdt} · ${m[1]}</span>`;
+}
+/* Dashboard order: what needs the member NOW comes first, then what is
+   coming up, then what is finished — grouped under plain headings so a
+   long list still reads in seconds. */
+function joinOpenNow(r) {
+  if (!['Confirm', 'Ongoing'].includes(r.status)) return false;
+  if (!r.class_start) return true;
+  const start = new Date(r.class_start).getTime();
+  if (isNaN(start)) return true;
+  const ext = r.extension_status === 'Approved' ? Number(r.extension_minutes || 0) : 0;
+  const closes = start + ((Number(r.hours) || 1) * 60 + 30 + ext) * 60000;
+  const now = Date.now();
+  return now >= start - 15 * 60000 && now <= closes;
+}
+function studentGroup(r) {
+  const isMoney = r.pay_with !== 'time' && Number(r.amount_bdt) > 0;
+  if (r.status === 'Ongoing') return 0;                                    /* in class / mark Done */
+  if (joinOpenNow(r)) return 0;                                            /* join now */
+  if (r.status === 'Pending' && r.teacher_response === 'Accepted' && (!isMoney || (!Number(r.verified) && !r.trxid))) return 0; /* pay / confirm now */
+  if (r.status === 'Done' && !r.my_rating) return 0;                       /* rate now */
+  if (['Pending', 'Confirm'].includes(r.status)) return 1;                 /* upcoming & waiting */
+  return 2;                                                                /* finished */
+}
+function teacherGroup(r) {
+  const held = !!(r.on_hold_until && new Date(r.on_hold_until) > new Date());
+  if (r.status === 'Pending' && (r.teacher_response || 'Waiting') === 'Waiting' && !held) return 0; /* answer now */
+  if (r.status === 'Ongoing' || joinOpenNow(r)) return 1;                  /* teach now */
+  if (['Pending', 'Confirm'].includes(r.status)) return 2;                 /* upcoming */
+  return 3;                                                                /* finished */
+}
+function sortReqs(list) {
+  return [...list].sort((a, b) => {
+    const ta = a.class_start ? new Date(a.class_start).getTime() : Infinity;
+    const tb = b.class_start ? new Date(b.class_start).getTime() : Infinity;
+    if (ta !== tb) return ta - tb;
+    return (b.id || 0) - (a.id || 0);
+  });
+}
+function groupedHtml(list, groupOf, titles, renderFn, emptyHtml) {
+  if (!list.length) return emptyHtml;
+  const groups = titles.map(() => []);
+  for (const r of list) groups[groupOf(r)].push(r);
+  return groups.map((g, i) => g.length
+    ? `<h4 class="req-group-title">${esc(L(titles[i]))} <span class="muted">(${g.length})</span></h4>` + sortReqs(g).map(renderFn).join('')
+    : '').join('');
 }
 async function loadMine() {
   if (!token) return;
@@ -771,24 +847,24 @@ async function loadMine() {
          these stay inactive for a day, then open again. */
       const held = !!(r.on_hold_until && new Date(r.on_hold_until) > new Date());
       const holdLine = held && r.status === 'Pending'
-        ? '<p><span class="escrow held">⏸ On hold for a day — the student is trying another teacher for this help first. It opens again if that does not work out.</span></p>' : '';
+        ? `<p><span class="escrow held">⏸ ${L({ en: 'On hold for a day — the student is trying another teacher for this help first. It opens again if that does not work out.', bn: 'এক দিনের জন্য হোল্ডে আছে — ছাত্র প্রথমে অন্য শিক্ষককে চেষ্টা করছেন। সেটা না হলে এটি আবার খুলবে।' })}</span></p>` : '';
       /* The teacher's answer to this request, shown to both sides. */
       const respLine = r.status === 'Cancelled' && resp === 'Declined'
-        ? '<p><span class="escrow refunded">❌ The teacher declined this request</span></p>'
+        ? `<p><span class="escrow refunded">❌ ${L({ en: 'The teacher declined this request', bn: 'শিক্ষক এই রিকোয়েস্টটি গ্রহণ করেননি' })}</span></p>`
         : resp === 'Accepted'
-          ? '<p><span class="escrow released">✅ Teacher accepted — willing to give this service</span></p>'
+          ? `<p><span class="escrow released">✅ ${L({ en: 'Teacher accepted — willing to give this service', bn: 'শিক্ষক রাজি হয়েছেন — এই সেবা দিতে প্রস্তুত' })}</span></p>`
           : r.status === 'Pending'
-            ? '<p><span class="escrow held">⏳ Waiting for the teacher to accept</span></p>'
+            ? `<p><span class="escrow held">⏳ ${L({ en: 'Waiting for the teacher to accept', bn: 'শিক্ষকের রাজি হওয়ার অপেক্ষায়' })}</span></p>`
             : '';
       if (mine === 'teacher' && r.status === 'Pending' && resp === 'Waiting' && !held) {
-        btns.push(`<button class="btn btn-primary btn-sm" onclick="respondReq('${r.gid}','Accepted')">✅ Accept — I will teach this</button>`);
-        btns.push(`<button class="btn btn-ghost btn-sm" onclick="respondReq('${r.gid}','Declined')">Decline</button>`);
+        btns.push(`<button class="btn btn-primary btn-sm" onclick="respondReq('${r.gid}','Accepted')">✅ ${L({ en: 'Accept — I will teach this', bn: 'রাজি — আমি পড়াব' })}</button>`);
+        btns.push(`<button class="btn btn-ghost btn-sm" onclick="respondReq('${r.gid}','Declined')">${L({ en: 'Decline', bn: 'রাজি নই' })}</button>`);
       }
       /* Payment can only be confirmed after the teacher has accepted.
          Money classes go through the bKash box below (TrxID + microedu
          verification); free and time-bank classes confirm directly. */
       const isMoney = r.pay_with !== 'time' && Number(r.amount_bdt) > 0;
-      if (r.status === 'Pending' && resp === 'Accepted' && !isMoney) btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Confirm')">Confirm Payment</button>`);
+      if (mine === 'student' && r.status === 'Pending' && resp === 'Accepted' && !isMoney) btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Confirm')">${L({ en: 'Confirm Payment', bn: 'পেমেন্ট নিশ্চিত করুন' })}</button>`);
       let payBox = '';
       /* The bKash box shows until the payment is verified — including on
          bookings that reached Confirm under the old one-click flow, so a
@@ -806,11 +882,11 @@ async function loadMine() {
       }
       /* Only the student moves the class forward (Start, then Mark Done —
          Done is what releases the held payment to the teacher). */
-      if (mine === 'student' && r.status === 'Confirm' && (!isMoney || Number(r.verified))) btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Ongoing')">Start (Ongoing)</button>`);
-      if (mine === 'student' && r.status === 'Ongoing') btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Done')">Mark Done</button>`);
-      if (['Confirm', 'Ongoing'].includes(r.status) && (!isMoney || Number(r.verified) || r.status === 'Ongoing')) btns.push(`<button class="btn btn-orange btn-sm" onclick="joinClass('${r.gid}')">Join Class</button>`);
-      if (['Confirm', 'Ongoing'].includes(r.status) && r.extension_status !== 'Requested') btns.push(`<button class="btn btn-ghost btn-sm" onclick="extendReq('${r.gid}')">Request +30 min</button>`);
-      if (mine === 'student' && r.escrow_status === 'Held' && r.status !== 'Done') btns.push(`<button class="btn btn-ghost btn-sm" onclick="refundReq('${r.gid}')">Problem? Refund to me</button>`);
+      if (mine === 'student' && r.status === 'Confirm' && (!isMoney || Number(r.verified))) btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Ongoing')">▶️ ${L({ en: 'Start class', bn: 'ক্লাস শুরু করুন' })}</button>`);
+      if (mine === 'student' && r.status === 'Ongoing') btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Done')">✔️ ${L({ en: 'Mark Done', bn: 'শেষ হয়েছে' })}</button>`);
+      if (['Confirm', 'Ongoing'].includes(r.status) && (!isMoney || Number(r.verified) || r.status === 'Ongoing')) btns.push(`<button class="btn btn-orange btn-sm" onclick="joinClass('${r.gid}')">🎥 ${L({ en: 'Join Class', bn: 'ক্লাসে যোগ দিন' })}</button>`);
+      if (['Confirm', 'Ongoing'].includes(r.status) && r.extension_status !== 'Requested') btns.push(`<button class="btn btn-ghost btn-sm" onclick="extendReq('${r.gid}')">⏱️ ${L({ en: 'Request +30 min', bn: '+৩০ মিনিট চান' })}</button>`);
+      if (mine === 'student' && r.escrow_status === 'Held' && r.status !== 'Done') btns.push(`<button class="btn btn-ghost btn-sm" onclick="refundReq('${r.gid}')">${L({ en: 'Problem? Refund to me', bn: 'সমস্যা? টাকা ফেরত দিন' })}</button>`);
       /* One-tap rating after Done (2.2): stars right on the request card
          — tap a rating, one optional line, submit once. A rating already
          given shows instead, and can be changed by tapping again below. */
@@ -829,8 +905,17 @@ async function loadMine() {
       const ext = r.extension_status === 'Requested' ? '<p class="muted">⏳ Extension requested — waiting for microedu</p>' : r.extension_status === 'Approved' ? `<p class="muted">✅ Extra ${r.extension_minutes} min approved by microedu</p>` : '';
       return `<div class="req-card" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}</p>${tracker(r)}${respLine}${holdLine}<p>${escrowLine(r)}</p>${ext}${payBox}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}</div>`;
     };
-    setHtml('myRequests', d.asStudent.filter(r => !(r.status === 'Pending' && r.on_hold_until && new Date(r.on_hold_until) > new Date())).map(r => render(r, 'student')).join('') || '<p class="muted">None yet</p>');
-    setHtml('teacherReqs', d.asTeacher.map(r => render(r, 'teacher')).join('') || '<p class="muted">None yet</p>');
+    const studentEmpty = `<div class="empty-cta"><p>🎓 <b>${L({ en: 'No classes yet.', bn: 'এখনো কোনো ক্লাস নেই।' })}</b> ${L({ en: 'Tell us what you need help with — microedu will suggest the right teacher for you.', bn: 'কীসে সাহায্য দরকার বলুন — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করবে।' })}</p><p><a class="btn btn-primary" href="help">${L({ en: 'Find a teacher →', bn: 'শিক্ষক খুঁজুন →' })}</a></p></div>`;
+    const teacherEmpty = `<div class="empty-cta"><p>📩 <b>${L({ en: 'No requests yet.', bn: 'এখনো কোনো রিকোয়েস্ট নেই।' })}</b> ${L({ en: 'Students find you through I Need Help — complete subjects and level help you appear in their suggestions.', bn: 'ছাত্ররা I Need Help দিয়ে আপনাকে খুঁজে পান — বিষয় ও লেভেল সম্পূর্ণ থাকলে সাজেশনে আসবেন।' })}</p><p><button class="btn btn-primary" type="button" onclick="editTeacherProfile()">${L({ en: 'Check my teacher profile', bn: 'আমার শিক্ষক প্রোফাইল দেখুন' })}</button></p></div>`;
+    setHtml('myRequests', groupedHtml(
+      d.asStudent.filter(r => !(r.status === 'Pending' && r.on_hold_until && new Date(r.on_hold_until) > new Date())),
+      studentGroup,
+      [{ en: '⏰ Needs you now', bn: '⏰ এখনই আপনার কাজ' }, { en: '📅 Upcoming & waiting', bn: '📅 আসন্ন ও অপেক্ষায়' }, { en: '✅ Finished', bn: '✅ শেষ হয়েছে' }],
+      r => render(r, 'student'), studentEmpty));
+    setHtml('teacherReqs', groupedHtml(
+      d.asTeacher, teacherGroup,
+      [{ en: '🆕 Waiting for your answer', bn: '🆕 আপনার উত্তরের অপেক্ষায়' }, { en: '🎥 Teach now', bn: '🎥 এখনই পড়ান' }, { en: '📅 Upcoming classes', bn: '📅 আসন্ন ক্লাস' }, { en: '✅ Finished', bn: '✅ শেষ হয়েছে' }],
+      r => render(r, 'teacher'), teacherEmpty));
     lastMineData = d;
     applyDashView();
     renderFlow(d);
@@ -850,6 +935,8 @@ function applyDashView() {
   show('myReqCard', !teacher);
   show('walletCard', teacher);
   show('reqToMeCard', teacher);
+  show('feedbackCard', !teacher);
+  show('teacherCard', teacher);
   const vs = $('viewStudent'), vt = $('viewTeacher');
   if (vs) vs.classList.toggle('sel', !teacher);
   if (vt) vt.classList.toggle('sel', teacher);
@@ -918,33 +1005,61 @@ window.goToReq = (ev, gid) => {
   el.classList.add('flash');
   setTimeout(() => el.classList.remove('flash'), 2800);
 };
+/* While an action runs, its card's buttons lock and show ⏳ — a click
+   never looks ignored, and double-clicks cannot double-send. */
+function cardBusy(gid, on = true) {
+  const card = document.getElementById('req-' + gid);
+  if (!card) return;
+  card.querySelectorAll('button').forEach(b => { b.disabled = on; });
+  card.classList.toggle('busy', on);
+  let note = card.querySelector('.busy-note');
+  if (on && !note) { note = document.createElement('span'); note.className = 'busy-note'; note.textContent = ' ⏳ ' + L({ en: 'Working…', bn: 'কাজ চলছে…' }); const p = card.querySelector('p'); if (p) p.appendChild(note); }
+  if (!on && note) note.remove();
+}
 /* bKash advance payment: student submits the TrxID; microedu verifies. */
 window.submitTrx = async gid => {
   const trx = (($('trx-' + gid) || {}).value || '').trim();
   const snd = (($('snd-' + gid) || {}).value || '').trim();
   if (!trx) return alert('Please enter the bKash transaction ID (TrxID) first.');
-  try { await api('/api/payments/submit', { method: 'POST', body: JSON.stringify({ gid, trxid: trx, sender: snd }) }); alert('TrxID submitted — microedu will verify your payment.'); loadMine(); } catch (e) { alert(e.message); }
+  cardBusy(gid);
+  try { await api('/api/payments/submit', { method: 'POST', body: JSON.stringify({ gid, trxid: trx, sender: snd }) }); alert('TrxID submitted — microedu will verify your payment.'); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); }
 };
+/* Admin at a glance: counts beside each heading + one summary line, so
+   the admin sees the whole queue without scrolling. */
+const adminCounts = { verify: 0, ext: 0, pw: 0, subs: 0 };
+function updateAdminSummary() {
+  const set = (id, n) => { const el = $(id); if (el) el.textContent = n > 0 ? '(' + n + ')' : ''; };
+  set('verifyCount', adminCounts.verify); set('extCount', adminCounts.ext); set('pwCount', adminCounts.pw); set('subsCount', adminCounts.subs);
+  const s = $('adminSummary'); if (!s) return;
+  const parts = [];
+  if (adminCounts.verify) parts.push('💳 ' + adminCounts.verify + ' ' + L({ en: 'payment(s) to verify', bn: 'পেমেন্ট যাচাই বাকি' }));
+  if (adminCounts.ext) parts.push('⏱️ ' + adminCounts.ext + ' ' + L({ en: 'extension request(s)', bn: 'সময় বাড়ানোর অনুরোধ' }));
+  if (adminCounts.pw) parts.push('🔑 ' + adminCounts.pw + ' ' + L({ en: 'password reset(s)', bn: 'পাসওয়ার্ড রিসেট' }));
+  s.innerHTML = parts.length ? '<b>👉 ' + L({ en: 'Waiting for you:', bn: 'আপনার জন্য অপেক্ষায়:' }) + '</b> ' + parts.join(' · ') : '✅ ' + L({ en: 'All clear — nothing waiting.', bn: 'সব ঠিক আছে — কিছুই বাকি নেই।' });
+}
 async function loadVerify() {
   if (!token) return;
   try {
     const d = await api('/api/payments/to-verify');
     const el = $('verifyList'); if (!el) return;
-    el.innerHTML = d.payments.length ? d.payments.map(p => `<div class="req-card"><p><b>GID: ${esc(p.gid)}</b> · ${esc(p.subject)} — ${esc(p.topic)}<br>Student: <b>${esc(p.student_name || '')}</b> → Teacher: <b>${esc(p.teacher_name || '')}</b><br>💳 <b>BDT ${p.amount_bdt}</b> · TrxID: <b>${esc(p.trxid)}</b>${p.sender ? ' · From: ' + esc(p.sender) : ''}</p><p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="verifyPay('${p.gid}',true)">✅ Verify — hold the money</button><button class="btn btn-ghost btn-sm" onclick="verifyPay('${p.gid}',false)">Reject</button></p></div>`).join('') : '<p class="muted">No bKash payments waiting for verification.</p>';
+    adminCounts.verify = d.payments.length; updateAdminSummary();
+    el.innerHTML = d.payments.length ? d.payments.map(p => `<div class="req-card" id="req-${esc(p.gid)}"><p><b>GID: ${esc(p.gid)}</b> · ${esc(p.subject)} — ${esc(p.topic)}<br>Student: <b>${esc(p.student_name || '')}</b> → Teacher: <b>${esc(p.teacher_name || '')}</b><br>💳 <b>BDT ${p.amount_bdt}</b> · TrxID: <b>${esc(p.trxid)}</b>${p.sender ? ' · From: ' + esc(p.sender) : ''}</p><p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="verifyPay('${p.gid}',true)">✅ Verify — hold the money</button><button class="btn btn-ghost btn-sm" onclick="verifyPay('${p.gid}',false)">Reject</button></p></div>`).join('') : '<p class="muted">No bKash payments waiting for verification.</p>';
   } catch (e) { /* not admin */ }
 }
 window.verifyPay = async (gid, ok) => {
   if (!ok && !confirm('Reject this TrxID? The student will be asked to submit it again.')) return;
-  try { await api('/api/payments/verify', { method: 'POST', body: JSON.stringify({ gid, ok }) }); loadVerify(); loadMine(); } catch (e) { alert(e.message); }
+  cardBusy(gid);
+  try { await api('/api/payments/verify', { method: 'POST', body: JSON.stringify({ gid, ok }) }); loadVerify(); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); }
 };
-window.joinClass = async gid => { try { const d = await api('/api/requests/join', { method: 'POST', body: JSON.stringify({ gid }) }); window.open(d.class_link, '_blank'); } catch (e) { alert(e.message); } };
-window.extendReq = async gid => { try { await api('/api/requests/extend', { method: 'POST', body: JSON.stringify({ gid, minutes: 30 }) }); alert('Extension requested — microedu will approve it.'); loadMine(); } catch (e) { alert(e.message); } };
-window.refundReq = async gid => { if (!confirm('Refund this class in full? The booking will be cancelled.')) return; try { await api('/api/payments/refund', { method: 'POST', body: JSON.stringify({ gid }) }); loadMine(); } catch (e) { alert(e.message); } };
-window.advance = async (gid, status) => { try { await api('/api/payments/confirm', { method: 'POST', body: JSON.stringify({ gid, status }) }); loadMine(); } catch (e) { alert(e.message); } };
+window.joinClass = async gid => { cardBusy(gid); try { const d = await api('/api/requests/join', { method: 'POST', body: JSON.stringify({ gid }) }); window.open(d.class_link, '_blank'); cardBusy(gid, false); } catch (e) { cardBusy(gid, false); alert(e.message); } };
+window.extendReq = async gid => { cardBusy(gid); try { await api('/api/requests/extend', { method: 'POST', body: JSON.stringify({ gid, minutes: 30 }) }); alert('Extension requested — microedu will approve it.'); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
+window.refundReq = async gid => { if (!confirm('Refund this class in full? The booking will be cancelled.')) return; cardBusy(gid); try { await api('/api/payments/refund', { method: 'POST', body: JSON.stringify({ gid }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
+window.advance = async (gid, status) => { cardBusy(gid); try { await api('/api/payments/confirm', { method: 'POST', body: JSON.stringify({ gid, status }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
 /* Teacher answers a request from "Requests to me" in their dashboard. */
 window.respondReq = async (gid, response) => {
   if (response === 'Declined' && !confirm('Decline this request? The booking will be cancelled and the student will see that you declined.')) return;
-  try { await api('/api/requests/respond', { method: 'POST', body: JSON.stringify({ gid, response }) }); loadMine(); } catch (e) { alert(e.message); }
+  cardBusy(gid);
+  try { await api('/api/requests/respond', { method: 'POST', body: JSON.stringify({ gid, response }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); }
 };
 
 /* ---------- time bank ---------- */
@@ -1094,7 +1209,7 @@ const BN = {
   helpSub: 'আপনার লেভেল, বিষয় আর নির্দিষ্ট টপিক লিখুন। microedu মিলিয়ে শিক্ষক সাজেস্ট করবে — তারপর রিকোয়েস্ট পাঠান microedu-র কাছে, আমরা দুই পক্ষ থেকে ফাইনাল করে আপনার মিটিং আয়োজন করে দেব। তার আগে কোনো সরাসরি যোগাযোগ নেই।',
   suggestBtn: '✨ আমার জন্য শিক্ষক সাজেস্ট করুন', suggestTitle: 'আপনার জন্য সাজেস্ট করা',
   regNote: 'আপাতত এটুকুই — এই অ্যাকাউন্ট দিয়েই যেকোনো শিক্ষকের কাছে শিখতে পারবেন। পড়াতে চাইলে সাইন ইন করে ড্যাশবোর্ড থেকে শিক্ষক প্রোফাইল সম্পূর্ণ করুন।',
-  teacherCardTitle: '👩‍🏫 শিক্ষক হোন — আপনার প্রোফাইল সম্পূর্ণ করুন',
+  teacherCardTitle: '👩‍🏫 শিক্ষক প্রোফাইল',
   teacherCardNote: 'প্রতিটি ঘর পূরণ করা বাধ্যতামূলক — ছাত্রদের প্রতি শিক্ষকের দায়বদ্ধতা থাকে। সেভ করলেই আপনার নিজের রেটসহ আপনি শিক্ষক তালিকায় আসবেন। দামের কোনো সিলিং নেই: ঘণ্টা হিসেবে, বিডিংয়ে, অথবা সম্পূর্ণ ফ্রি — যেভাবে খুশি পড়ান।',
   timeExLabel: 'আমি টাইম এক্সচেঞ্জে রাজি — ছাত্ররা তাদের টাইম-ব্যাংক ক্রেডিট দিয়ে আমার কাছে শিখতে পারবে, আর ফ্রি পড়ালে আমার টাইম ক্রেডিট জমবে',
   saveTeacherBtn: 'আমার শিক্ষক প্রোফাইল সেভ করুন',
@@ -1125,7 +1240,7 @@ const BN = {
   reqCardTitle: 'আপনার কীসে সাহায্য দরকার?',
   lblLevel: 'লেভেল', lblSubject: 'বিষয়', lblChapter: 'অধ্যায়', lblTopic: 'টপিক', lblHours: 'ঘণ্টা', lblYourTime: 'আপনার ফ্রি সময়',
   phTime: 'আজ সন্ধ্যা ৭টা', estTotal: 'আনুমানিক মোট:', estNote: '(চূড়ান্ত মূল্য নির্ভর করবে আপনার শিক্ষকের নিজের রেটের ওপর)',
-  teachersTitle: 'আমাদের শিক্ষকগণ', myReqTitle: 'আমার রিকোয়েস্টসমূহ',
+  teachersTitle: 'আমাদের শিক্ষকগণ', myReqTitle: '🎓 আমার ক্লাসসমূহ',
   statsTitle: 'বাংলাদেশে বাড়তে থাকা একটি শিক্ষা কমিউনিটি',
   statTeachers: 'নিবন্ধিত শিক্ষক', statStudents: 'নিবন্ধিত সদস্য', statTotal: 'সময়ের বদলে শেখান', statRate: 'শিক্ষকরা নিজের রেট নিজে ঠিক করেন — কেউ কেউ ফ্রি পড়ান',
   whyEyebrow: '— কেন microedu.com', whyTitle: 'আসল শিক্ষক, আসল <span class="u-line">সিভি</span>, আসল ক্লাস।',
@@ -1165,7 +1280,9 @@ const BN = {
   lblAvail: 'প্রতিদিনের ফ্রি সময়', phAvail: 'সন্ধ্যা ৬টা – রাত ১০টা',
   lblPricing: 'আপনি কীভাবে চার্জ করবেন?', priceHourly: 'ঘণ্টার রেট', priceBidding: 'বিডিং (ছাত্ররা দাম প্রস্তাব করবে)', priceFree: 'ফ্রি সার্ভিস',
   lblClassTime: 'ক্লাসের তারিখ ও সময়', joinNote: 'ক্লাসের লিংক লুকানো থাকে — আপনি ও আপনার শিক্ষক শুধু এই সময়ে Join Class বোতাম দিয়ে ঢুকতে পারবেন।',
-  adminTitle: '🛡️ microedu অ্যাডমিন — সময় বাড়ানোর অনুরোধ',
+  adminTitle: '🛡️ microedu অ্যাডমিন', adminExtTitle: '⏱️ সময় বাড়ানোর অনুরোধ',
+  settingsTitle: '⚙️ সেটিংস — আমার তথ্য, পাসওয়ার্ড ও গোপনীয়তা',
+  feedbackCardTitle: '💬 microedu-কে বলুন', feedbackCardNote: 'শেষ হওয়া ক্লাসের রেটিং উপরের কার্ড থেকেই দিন — অথবা যেকোনো বিষয়ে এখানে microedu-কে লিখুন। ক্লাসে সমস্যা? জানালে সম্পূর্ণ টাকা ফেরত পাবেন।', lblGidOpt: 'ক্লাস GID (ঐচ্ছিক)',
   lblEmailOrId: 'ইমেইল অথবা মেম্বার আইডি', phEmailOrId: 'you@example.com অথবা 5',
   forgotLink: 'পাসওয়ার্ড ভুলে গেছেন?', forgotTitle: '🔑 পাসওয়ার্ড ভুলে গেছেন?',
   forgotNote: 'আপনার রেজিস্টার করা ইমেইল লিখুন। microedu আপনার পাসওয়ার্ড সাধারণ স্টার্টার পাসওয়ার্ডে রিসেট করে Gmail-এ জানিয়ে দেবে। তারপর সেটা দিয়ে সাইন ইন করে প্রোফাইল থেকে পাসওয়ার্ড বদলে নিন।',

@@ -117,6 +117,10 @@ const onHold = r => !!(r.on_hold_until && new Date(r.on_hold_until).getTime() > 
 /* Once the chosen class is Done, the other teachers for that help are
    removed for good. */
 function deleteSiblingsFinal(r) {
+  /* Tell each dropped teacher their request closed — otherwise it just
+     vanishes from their dashboard with no explanation. */
+  const sibs = db.prepare("SELECT gid, teacher_id FROM tuition_requests WHERE student_id=? AND subject=? AND topic=? AND gid<>? AND status='Pending'").all(r.student_id, r.subject, r.topic, r.gid);
+  for (const s of sibs) notify(s.teacher_id, 'ℹ️ The student completed this help (' + r.subject + ' · ' + r.topic + ') with another teacher, so this request is now closed. Thank you for your willingness.', s.gid);
   db.prepare("DELETE FROM tuition_requests WHERE student_id=? AND subject=? AND topic=? AND gid<>? AND status='Pending'")
     .run(r.student_id, r.subject, r.topic, r.gid);
 }

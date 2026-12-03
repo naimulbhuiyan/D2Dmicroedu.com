@@ -371,3 +371,17 @@ button.bell{background:none;border:none;cursor:pointer;padding:0;font-size:19px}
 .faq-item:last-child{border-bottom:none}
 .faq-item h3{font-size:18px;margin-bottom:6px}
 .faq-item p{font-size:15.5px}
+
+/* Dashboard organization (3 Dec 2026 UX pass): action first, grouped
+   request lists, folded settings, admin queue at a glance. */
+.settings-box { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+.settings-box > summary { cursor: pointer; font-weight: 700; color: var(--teal-dark); padding: 6px 0; list-style: none; }
+.settings-box > summary::-webkit-details-marker { display: none; }
+.req-group-title { margin: 18px 0 8px; font-size: 17px; color: var(--teal-dark); }
+.req-group-title:first-child { margin-top: 4px; }
+.admin-summary { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 10px; padding: 10px 12px; }
+.admin-count { color: var(--orange); font-weight: 800; }
+.empty-cta { text-align: center; padding: 18px 10px; }
+.req-card.busy { opacity: .75; }
+.busy-note { color: var(--orange); font-weight: 700; }
+button:disabled { opacity: .55; cursor: wait; }
