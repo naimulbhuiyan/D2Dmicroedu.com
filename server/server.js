@@ -54,6 +54,9 @@ for (const sql of [
   "ALTER TABLE tuition_requests ADD COLUMN teacher_response TEXT DEFAULT 'Waiting'",
   'ALTER TABLE tuition_requests ADD COLUMN on_hold_until TEXT',
   "UPDATE tuition_requests SET teacher_response='Accepted' WHERE status IN ('Confirm','Ongoing','Done') AND (teacher_response IS NULL OR teacher_response='Waiting')",
+  'ALTER TABLE tuition_requests ADD COLUMN hidden_student INTEGER DEFAULT 0',
+  'ALTER TABLE tuition_requests ADD COLUMN hidden_teacher INTEGER DEFAULT 0',
+  'ALTER TABLE tuition_requests ADD COLUMN stale_warned INTEGER DEFAULT 0',
 ]) { try { db.exec(sql); } catch { /* column already exists */ } }
 
 const hashPw = pw => { const s = crypto.randomBytes(16).toString('hex'); return s + ':' + crypto.scryptSync(pw, s, 64).toString('hex'); };
@@ -112,6 +115,34 @@ function holdSiblings(r) {
 function clearSiblingHolds(r) {
   db.prepare("UPDATE tuition_requests SET on_hold_until=NULL WHERE student_id=? AND subject=? AND topic=? AND gid<>? AND status='Pending'")
     .run(r.student_id, r.subject, r.topic, r.gid);
+}
+/* Stale-pending housekeeping (mirrors the Worker): Pending 7+ days closes
+   itself with notices to both sides; a one-time warning at day 5. Rows
+   with a live bKash TrxID or an active sibling hold are never swept. */
+function sweepStale() {
+  const stale = db.prepare(`SELECT r.* FROM tuition_requests r
+    WHERE r.status='Pending' AND r.created_at < datetime('now','-7 days')
+      AND (r.on_hold_until IS NULL OR r.on_hold_until < datetime('now'))
+      AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.gid=r.gid AND p.trxid IS NOT NULL AND p.trxid<>'' AND COALESCE(p.rejected,0)=0 AND COALESCE(p.verified,0)=0)
+    ORDER BY r.id ASC LIMIT 50`).all();
+  for (const r of stale) {
+    db.prepare("UPDATE tuition_requests SET status='Cancelled' WHERE gid=? AND status='Pending'").run(r.gid);
+    clearSiblingHolds(r);
+    notify(r.student_id, '⌛ Your request (' + r.subject + ' · ' + r.topic + ') was closed automatically — it stayed pending for 7 days without being completed. You can send a new request anytime.', r.gid);
+    notify(r.teacher_id, '⌛ A request (' + r.subject + ' · ' + r.topic + ') was closed automatically — it stayed pending for 7 days. No action is needed.', r.gid);
+  }
+  const warn = db.prepare(`SELECT r.* FROM tuition_requests r
+    WHERE r.status='Pending' AND COALESCE(r.stale_warned,0)=0 AND r.created_at < datetime('now','-5 days')
+      AND (r.on_hold_until IS NULL OR r.on_hold_until < datetime('now'))
+      AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.gid=r.gid AND p.trxid IS NOT NULL AND p.trxid<>'' AND COALESCE(p.rejected,0)=0 AND COALESCE(p.verified,0)=0)
+    ORDER BY r.id ASC LIMIT 50`).all();
+  for (const r of warn) {
+    db.prepare('UPDATE tuition_requests SET stale_warned=1 WHERE gid=?').run(r.gid);
+    if (r.teacher_response === 'Accepted')
+      notify(r.student_id, '⏰ Your ' + r.subject + ' class is accepted but not completed yet — it will close automatically in 2 days if it stays pending. Pay or confirm it, or cancel it from your dashboard.', r.gid);
+    else
+      notify(r.teacher_id, '⏰ A student request (' + r.subject + ' · ' + r.topic + ') is waiting for your answer — it will close automatically in 2 days. Accept or decline it from your dashboard.', r.gid);
+  }
 }
 const onHold = r => !!(r.on_hold_until && new Date(r.on_hold_until).getTime() > Date.now());
 /* Once the chosen class is Done, the other teachers for that help are
@@ -316,7 +347,7 @@ const routes = {
     const pricing = cv.pricing_type ? cv.pricing_type : 'hourly';
     let rate = Number(cv.rate_bdt_per_hour)||0;
     if (pricing==='hourly' && !rate) rate = 500;
-    const hours = Number(b.hours)||1; let amount = hours*rate;
+    const hours = Number(b.hours) > 0 ? Number(b.hours) : 0.5; let amount = hours*rate;
     if (pricing==='free') { rate = 0; amount = 0; }
     if (pricing==='bidding') { const offer = Number(b.offer_amount)||0; if (offer>0) amount = offer; }
     /* Time bank payment: only with teachers who opted in, and only when
@@ -536,6 +567,41 @@ const routes = {
     clearSiblingHolds(r);
     send(res,200,{request: stripLink(db.prepare('SELECT * FROM tuition_requests WHERE gid=?').get(r.gid)), refunded:true});
   },
+  /* Student withdraws a still-Pending request (mirrors the Worker). */
+  'POST /api/requests/cancel': async (req,res) => {
+    const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
+    const b = await body(req);
+    const r = db.prepare('SELECT * FROM tuition_requests WHERE gid=?').get(b.gid||'');
+    if (!r) return send(res,404,{error:'Request not found'});
+    if (r.student_id!==me.id) return send(res,403,{error:'Only the student who sent this request can cancel it'});
+    if (r.status==='Done') return send(res,400,{error:'This class is already done — you can remove it from your dashboard instead'});
+    if (r.status==='Cancelled') return send(res,400,{error:'This request is already cancelled'});
+    const pay = db.prepare('SELECT * FROM payments WHERE gid=? ORDER BY id DESC LIMIT 1').get(r.gid);
+    if (pay && pay.escrow_status==='Held') return send(res,400,{error:'Your payment is held with microedu — use Refund to get it back and cancel the booking'});
+    if (pay && pay.trxid && !Number(pay.rejected) && !Number(pay.verified)) return send(res,400,{error:'Your bKash payment is being verified — wait for the result, or ask microedu to cancel it'});
+    db.prepare("UPDATE tuition_requests SET status='Cancelled' WHERE gid=?").run(r.gid);
+    notify(r.teacher_id, '✖ The student cancelled this request (' + r.subject + ' · ' + r.topic + ').', r.gid);
+    clearSiblingHolds(r);
+    send(res,200,{request: stripLink(db.prepare('SELECT * FROM tuition_requests WHERE gid=?').get(r.gid)), cancelled:true});
+  },
+  /* Remove a finished card from the member's own dashboard (record kept). */
+  'POST /api/requests/hide': async (req,res) => {
+    const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
+    const b = await body(req);
+    const r = db.prepare('SELECT * FROM tuition_requests WHERE gid=?').get(b.gid||'');
+    if (!r) return send(res,404,{error:'Request not found'});
+    if (r.student_id!==me.id && r.teacher_id!==me.id) return send(res,403,{error:'This request is not yours'});
+    if (!['Done','Cancelled'].includes(r.status)) return send(res,400,{error:'Only finished classes can be removed — cancel a pending request first'});
+    const col = r.student_id===me.id ? 'hidden_student' : 'hidden_teacher';
+    db.prepare('UPDATE tuition_requests SET ' + col + '=1 WHERE gid=?').run(r.gid);
+    send(res,200,{ok:true, hidden:true});
+  },
+  'POST /api/requests/hide-finished': async (req,res) => {
+    const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
+    db.prepare("UPDATE tuition_requests SET hidden_student=1 WHERE student_id=? AND status IN ('Done','Cancelled')").run(me.id);
+    db.prepare("UPDATE tuition_requests SET hidden_teacher=1 WHERE teacher_id=? AND status IN ('Done','Cancelled')").run(me.id);
+    send(res,200,{ok:true});
+  },
   'GET /api/wallet': (req,res) => {
     const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
     send(res,200,{balance: walletBalance(me.id), entries: db.prepare('SELECT * FROM wallet_entries WHERE person_id=? ORDER BY id DESC').all(me.id)});
@@ -654,8 +720,9 @@ const routes = {
   },
   'GET /api/my-requests': (req,res) => {
     const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
+    sweepStale();
     const enrich = rows => rows.map(r => { const pay = db.prepare('SELECT escrow_status, status, trxid, sender, verified, rejected FROM payments WHERE gid=? ORDER BY id DESC LIMIT 1').get(r.gid); const sn = db.prepare('SELECT name, photo_mode FROM registered_people WHERE id=?').get(r.student_id); const tn = db.prepare('SELECT name, photo_mode FROM registered_people WHERE id=?').get(r.teacher_id); const shownName = (row, pid, label) => (!row ? null : (row.photo_mode==='anonymous' && me.id!==pid && me.id!==1 ? label : row.name)); const fb = db.prepare('SELECT ranking, comment FROM feedback_evaluation WHERE person_id=? AND gid=? ORDER BY id DESC LIMIT 1').get(me.id, r.gid); return {...stripLink(r), escrow_status: pay ? pay.escrow_status : 'Awaiting payment', pay_status: pay ? pay.status : null, trxid: pay ? pay.trxid : null, sender: pay ? pay.sender : null, verified: pay ? pay.verified : 0, rejected: pay ? pay.rejected : 0, student_name: shownName(sn, r.student_id, 'Anonymous student'), teacher_name: shownName(tn, r.teacher_id, 'Anonymous teacher'), my_rating: fb ? fb.ranking : null, my_rating_comment: fb ? fb.comment : null}; });
-    send(res,200,{asStudent: enrich(db.prepare('SELECT * FROM tuition_requests WHERE student_id=? ORDER BY id DESC').all(me.id)), asTeacher: enrich(db.prepare('SELECT * FROM tuition_requests WHERE teacher_id=? ORDER BY id DESC').all(me.id))});
+    send(res,200,{asStudent: enrich(db.prepare('SELECT * FROM tuition_requests WHERE student_id=? AND COALESCE(hidden_student,0)=0 ORDER BY id DESC').all(me.id)), asTeacher: enrich(db.prepare('SELECT * FROM tuition_requests WHERE teacher_id=? AND COALESCE(hidden_teacher,0)=0 ORDER BY id DESC').all(me.id))});
   },
 };
 

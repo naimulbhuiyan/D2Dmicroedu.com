@@ -208,6 +208,11 @@ const MIGRATIONS = [
   /* Classes already past the payment step were accepted under the old
      flow — mark them accepted so they are never stuck (idempotent). */
   "UPDATE tuition_requests SET teacher_response='Accepted' WHERE status IN ('Confirm','Ongoing','Done') AND (teacher_response IS NULL OR teacher_response='Waiting')",
+  /* Manual remove-from-dashboard (per-member hide of finished cards) and
+     the one-time day-5 warning before a stale pending auto-closes. */
+  'ALTER TABLE tuition_requests ADD COLUMN hidden_student INTEGER DEFAULT 0',
+  'ALTER TABLE tuition_requests ADD COLUMN hidden_teacher INTEGER DEFAULT 0',
+  'ALTER TABLE tuition_requests ADD COLUMN stale_warned INTEGER DEFAULT 0',
 ];
 
 async function runMigrations(db) {
@@ -397,6 +402,39 @@ async function holdSiblings(db, r) {
 async function clearSiblingHolds(db, r) {
   await db.prepare("UPDATE tuition_requests SET on_hold_until=NULL WHERE student_id=? AND subject=? AND topic=? AND gid<>? AND status='Pending'")
     .bind(r.student_id, r.subject, r.topic, r.gid).run();
+}
+
+/* Stale-pending housekeeping, run lazily when a member loads their
+   dashboard: a request still Pending 7 days after it was sent (teacher
+   never answered, or accepted but never paid/confirmed) closes itself so
+   dashboards stay clean; both sides are told, and held sibling requests
+   become active again. A one-time warning goes out at day 5. Rows with a
+   live bKash TrxID awaiting verification are never swept — real money is
+   in flight — and neither are rows currently on hold for a sibling. */
+async function sweepStale(db) {
+  const stale = (await db.prepare(`SELECT r.* FROM tuition_requests r
+    WHERE r.status='Pending' AND r.created_at < datetime('now','-7 days')
+      AND (r.on_hold_until IS NULL OR r.on_hold_until < datetime('now'))
+      AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.gid=r.gid AND p.trxid IS NOT NULL AND p.trxid<>'' AND COALESCE(p.rejected,0)=0 AND COALESCE(p.verified,0)=0)
+    ORDER BY r.id ASC LIMIT 50`).all()).results;
+  for (const r of stale) {
+    await db.prepare("UPDATE tuition_requests SET status='Cancelled' WHERE gid=? AND status='Pending'").bind(r.gid).run();
+    await clearSiblingHolds(db, r);
+    await notify(db, r.student_id, '⌛ Your request (' + r.subject + ' · ' + r.topic + ') was closed automatically — it stayed pending for 7 days without being completed. You can send a new request anytime.', r.gid);
+    await notify(db, r.teacher_id, '⌛ A request (' + r.subject + ' · ' + r.topic + ') was closed automatically — it stayed pending for 7 days. No action is needed.', r.gid);
+  }
+  const warn = (await db.prepare(`SELECT r.* FROM tuition_requests r
+    WHERE r.status='Pending' AND COALESCE(r.stale_warned,0)=0 AND r.created_at < datetime('now','-5 days')
+      AND (r.on_hold_until IS NULL OR r.on_hold_until < datetime('now'))
+      AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.gid=r.gid AND p.trxid IS NOT NULL AND p.trxid<>'' AND COALESCE(p.rejected,0)=0 AND COALESCE(p.verified,0)=0)
+    ORDER BY r.id ASC LIMIT 50`).all()).results;
+  for (const r of warn) {
+    await db.prepare('UPDATE tuition_requests SET stale_warned=1 WHERE gid=?').bind(r.gid).run();
+    if (r.teacher_response === 'Accepted')
+      await notify(db, r.student_id, '⏰ Your ' + r.subject + ' class is accepted but not completed yet — it will close automatically in 2 days if it stays pending. Pay or confirm it, or cancel it from your dashboard.', r.gid);
+    else
+      await notify(db, r.teacher_id, '⏰ A student request (' + r.subject + ' · ' + r.topic + ') is waiting for your answer — it will close automatically in 2 days. Accept or decline it from your dashboard.', r.gid);
+  }
 }
 const onHold = r => !!(r.on_hold_until && new Date(r.on_hold_until).getTime() > Date.now());
 /* Once the chosen class is Done — the service was properly received — the
@@ -678,7 +716,9 @@ const routes = {
     const pricing = cv.pricing_type ? cv.pricing_type : 'hourly';
     let rate = Number(cv.rate_bdt_per_hour) || 0;
     if (pricing === 'hourly' && !rate) rate = 500;
-    const hours = Number(b.hours) || 1;
+    /* Default session: 30 minutes (user decision, 3 Dec 2026) — short
+       sessions keep focus high and load low; longer stays selectable. */
+    const hours = Number(b.hours) > 0 ? Number(b.hours) : 0.5;
     let amount = hours * rate;
     if (pricing === 'free') { rate = 0; amount = 0; }
     if (pricing === 'bidding') {
@@ -939,6 +979,49 @@ const routes = {
     return send({ request: stripLink(updated), refunded: true }, 200);
   },
 
+  /* Student withdraws a request that is still Pending (not yet paid and
+     confirmed). Held money goes through Refund instead; finished classes
+     can be removed from view with /hide. */
+  'POST /api/requests/cancel': async (request, db) => {
+    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
+    const b = await body(request);
+    const r = await db.prepare('SELECT * FROM tuition_requests WHERE gid=?').bind(b.gid || '').first();
+    if (!r) return send({ error: 'Request not found' }, 404);
+    if (r.student_id !== me.id) return send({ error: 'Only the student who sent this request can cancel it' }, 403);
+    if (r.status === 'Done') return send({ error: 'This class is already done — you can remove it from your dashboard instead' }, 400);
+    if (r.status === 'Cancelled') return send({ error: 'This request is already cancelled' }, 400);
+    const pay = await db.prepare('SELECT * FROM payments WHERE gid=? ORDER BY id DESC LIMIT 1').bind(r.gid).first();
+    if (pay && pay.escrow_status === 'Held') return send({ error: 'Your payment is held with microedu — use Refund to get it back and cancel the booking' }, 400);
+    if (pay && pay.trxid && !Number(pay.rejected) && !Number(pay.verified)) return send({ error: 'Your bKash payment is being verified — wait for the result, or ask microedu to cancel it' }, 400);
+    await db.prepare("UPDATE tuition_requests SET status='Cancelled' WHERE gid=?").bind(r.gid).run();
+    await notify(db, r.teacher_id, '✖ The student cancelled this request (' + r.subject + ' · ' + r.topic + ').', r.gid);
+    await clearSiblingHolds(db, r);
+    const updated = await db.prepare('SELECT * FROM tuition_requests WHERE gid=?').bind(r.gid).first();
+    return send({ request: stripLink(updated), cancelled: true }, 200);
+  },
+
+  /* Remove a finished (Done/Cancelled) card from the member's own
+     dashboard. The record itself stays — microedu keeps it for wallet
+     and rating history; only this member's view hides it. */
+  'POST /api/requests/hide': async (request, db) => {
+    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
+    const b = await body(request);
+    const r = await db.prepare('SELECT * FROM tuition_requests WHERE gid=?').bind(b.gid || '').first();
+    if (!r) return send({ error: 'Request not found' }, 404);
+    if (r.student_id !== me.id && r.teacher_id !== me.id) return send({ error: 'This request is not yours' }, 403);
+    if (!['Done', 'Cancelled'].includes(r.status)) return send({ error: 'Only finished classes can be removed — cancel a pending request first' }, 400);
+    const col = r.student_id === me.id ? 'hidden_student' : 'hidden_teacher';
+    await db.prepare('UPDATE tuition_requests SET ' + col + '=1 WHERE gid=?').bind(r.gid).run();
+    return send({ ok: true, hidden: true }, 200);
+  },
+
+  'POST /api/requests/hide-finished': async (request, db) => {
+    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
+    await db.prepare("UPDATE tuition_requests SET hidden_student=1 WHERE student_id=? AND status IN ('Done','Cancelled')").bind(me.id).run();
+    await db.prepare("UPDATE tuition_requests SET hidden_teacher=1 WHERE teacher_id=? AND status IN ('Done','Cancelled')").bind(me.id).run();
+    return send({ ok: true }, 200);
+  },
+
   'GET /api/wallet': async (request, db) => {
     const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
     const entries = (await db.prepare('SELECT * FROM wallet_entries WHERE person_id=? ORDER BY id DESC').bind(me.id).all()).results;
@@ -1076,6 +1159,7 @@ const routes = {
 
   'GET /api/my-requests': async (request, db) => {
     const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
+    await sweepStale(db);
     const enrich = async rows => {
       const out = [];
       for (const r of rows) {
@@ -1093,8 +1177,8 @@ const routes = {
       }
       return out;
     };
-    const asStudent = await enrich((await db.prepare('SELECT * FROM tuition_requests WHERE student_id=? ORDER BY id DESC').bind(me.id).all()).results);
-    const asTeacher = await enrich((await db.prepare('SELECT * FROM tuition_requests WHERE teacher_id=? ORDER BY id DESC').bind(me.id).all()).results);
+    const asStudent = await enrich((await db.prepare('SELECT * FROM tuition_requests WHERE student_id=? AND COALESCE(hidden_student,0)=0 ORDER BY id DESC').bind(me.id).all()).results);
+    const asTeacher = await enrich((await db.prepare('SELECT * FROM tuition_requests WHERE teacher_id=? AND COALESCE(hidden_teacher,0)=0 ORDER BY id DESC').bind(me.id).all()).results);
     return send({ asStudent, asTeacher }, 200);
   },
 };

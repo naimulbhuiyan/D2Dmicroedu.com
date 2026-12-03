@@ -397,7 +397,7 @@ async function loadSubscribers() {
 }
 
 /* ---------- teachers & requests ---------- */
-function calcTotal() { const h = Number($('qHours').value) || 1; $('qTotal').textContent = 'BDT ' + (h * 500); }
+function calcTotal() { const h = Number($('qHours').value) || 0.5; $('qTotal').textContent = 'BDT ' + (h * 500); }
 on('qHours', 'oninput', calcTotal);
 
 function renderTeacherCard(t, suggested = false, requestable = true) {
@@ -912,6 +912,11 @@ async function loadMine() {
       if (['Confirm', 'Ongoing'].includes(r.status) && (!isMoney || Number(r.verified) || r.status === 'Ongoing')) btns.push(`<button class="btn btn-orange btn-sm" onclick="joinClass('${r.gid}')">🎥 ${L({ en: 'Join Class', bn: 'ক্লাসে যোগ দিন' })}</button>`);
       if (['Confirm', 'Ongoing'].includes(r.status) && r.extension_status !== 'Requested') btns.push(`<button class="btn btn-ghost btn-sm" onclick="extendReq('${r.gid}')">⏱️ ${L({ en: 'Request +30 min', bn: '+৩০ মিনিট চান' })}</button>`);
       if (mine === 'student' && r.escrow_status === 'Held' && r.status !== 'Done') btns.push(`<button class="btn btn-ghost btn-sm" onclick="refundReq('${r.gid}')">${L({ en: 'Problem? Refund to me', bn: 'সমস্যা? টাকা ফেরত দিন' })}</button>`);
+      /* Manual remove: a student can withdraw a still-pending request;
+         finished cards can be removed from this member's own dashboard
+         (the record stays with microedu for wallet/rating history). */
+      if (mine === 'student' && r.status === 'Pending' && !(r.trxid && !Number(r.verified) && !Number(r.rejected))) btns.push(`<button class="btn btn-ghost btn-sm" onclick="cancelReq('${r.gid}')">✖ ${L({ en: 'Cancel request', bn: 'রিকোয়েস্ট বাতিল করুন' })}</button>`);
+      if (['Done', 'Cancelled'].includes(r.status)) btns.push(`<button class="btn btn-ghost btn-sm" onclick="hideReq('${r.gid}')">🗑 ${L({ en: 'Remove from my dashboard', bn: 'আমার ড্যাশবোর্ড থেকে সরান' })}</button>`);
       /* One-tap rating after Done (2.2): stars right on the request card
          — tap a rating, one optional line, submit once. A rating already
          given shows instead, and can be changed by tapping again below. */
@@ -935,12 +940,15 @@ async function loadMine() {
     setHtml('myRequests', groupedHtml(
       d.asStudent.filter(r => !(r.status === 'Pending' && r.on_hold_until && new Date(r.on_hold_until) > new Date())),
       studentGroup,
-      [{ en: '⏰ Needs you now', bn: '⏰ এখনই আপনার কাজ' }, { en: '📅 Upcoming & waiting', bn: '📅 আসন্ন ও অপেক্ষায়' }, { en: '✅ Finished', bn: '✅ শেষ হয়েছে' }],
+      [{ en: '⏰ Needs you now', bn: '⏰ এখনই আপনার কাজ' }, { en: '📅 Upcoming & waiting', bn: '📅 আসন্ন ও অপেক্ষায়' }, { en: '✅ Finished — your archive', bn: '✅ শেষ হয়েছে — আপনার আর্কাইভ' }],
       r => render(r, 'student'), studentEmpty));
     setHtml('teacherReqs', groupedHtml(
       d.asTeacher, teacherGroup,
-      [{ en: '🆕 Waiting for your answer', bn: '🆕 আপনার উত্তরের অপেক্ষায়' }, { en: '🎥 Teach now', bn: '🎥 এখনই পড়ান' }, { en: '📅 Upcoming classes', bn: '📅 আসন্ন ক্লাস' }, { en: '✅ Finished', bn: '✅ শেষ হয়েছে' }],
+      [{ en: '🆕 Waiting for your answer', bn: '🆕 আপনার উত্তরের অপেক্ষায়' }, { en: '🎥 Teach now', bn: '🎥 এখনই পড়ান' }, { en: '📅 Upcoming classes', bn: '📅 আসন্ন ক্লাস' }, { en: '✅ Finished — your archive', bn: '✅ শেষ হয়েছে — আপনার আর্কাইভ' }],
       r => render(r, 'teacher'), teacherEmpty));
+    const clearBtn = `<p style="text-align:right"><button class="btn btn-ghost btn-sm" type="button" onclick="hideFinished()">🗑 ${L({ en: 'Remove all finished from my view', bn: 'শেষ হওয়া সব আমার ভিউ থেকে সরান' })}</button></p>`;
+    if (d.asStudent.some(r => ['Done', 'Cancelled'].includes(r.status))) $('myRequests').innerHTML += clearBtn;
+    if (d.asTeacher.some(r => ['Done', 'Cancelled'].includes(r.status))) $('teacherReqs').innerHTML += clearBtn;
     lastMineData = d;
     applyDashView();
     renderFlow(d);
@@ -1080,6 +1088,9 @@ window.verifyPay = async (gid, ok) => {
 window.joinClass = async gid => { cardBusy(gid); try { const d = await api('/api/requests/join', { method: 'POST', body: JSON.stringify({ gid }) }); window.open(d.class_link, '_blank'); cardBusy(gid, false); } catch (e) { cardBusy(gid, false); alert(e.message); } };
 window.extendReq = async gid => { cardBusy(gid); try { await api('/api/requests/extend', { method: 'POST', body: JSON.stringify({ gid, minutes: 30 }) }); alert('Extension requested — microedu will approve it.'); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
 window.refundReq = async gid => { if (!confirm('Refund this class in full? The booking will be cancelled.')) return; cardBusy(gid); try { await api('/api/payments/refund', { method: 'POST', body: JSON.stringify({ gid }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
+window.cancelReq = async gid => { if (!confirm(L({ en: 'Cancel this request? The teacher will be told.', bn: 'এই রিকোয়েস্টটি বাতিল করবেন? শিক্ষককে জানানো হবে।' }))) return; cardBusy(gid); try { await api('/api/requests/cancel', { method: 'POST', body: JSON.stringify({ gid }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
+window.hideReq = async gid => { cardBusy(gid); try { await api('/api/requests/hide', { method: 'POST', body: JSON.stringify({ gid }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
+window.hideFinished = async () => { if (!confirm(L({ en: 'Remove all finished classes from your view? microedu keeps the records.', bn: 'শেষ হওয়া সব ক্লাস আপনার ভিউ থেকে সরাবেন? রেকর্ড microedu-র কাছে থাকবে।' }))) return; try { await api('/api/requests/hide-finished', { method: 'POST' }); loadMine(); } catch (e) { alert(e.message); } };
 window.advance = async (gid, status) => { cardBusy(gid); try { await api('/api/payments/confirm', { method: 'POST', body: JSON.stringify({ gid, status }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
 /* Teacher answers a request from "Requests to me" in their dashboard. */
 window.respondReq = async (gid, response) => {
@@ -1264,7 +1275,7 @@ const BN = {
   studentEyebrow: '— ছাত্রদের জন্য', findTitle: 'আমাদের <span class="u-line">শিক্ষকগণ</span>।',
   findSub: '<b>আমার সাহায্য লাগবে</b> অংশে আপনার টপিক জানান — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করে ক্লাসের ব্যবস্থা করবে। নিচে আমাদের শিক্ষকদের দেখুন; রিকোয়েস্ট করতে I Need Help ব্যবহার করুন অথবা সেখানে নাম দিয়ে শিক্ষক খুঁজুন। রিকোয়েস্ট পাঠালেই রেট জানানো হবে।',
   reqCardTitle: 'আপনার কীসে সাহায্য দরকার?',
-  lblLevel: 'লেভেল', lblSubject: 'বিষয়', lblChapter: 'অধ্যায়', lblTopic: 'টপিক', lblHours: 'ঘণ্টা', lblYourTime: 'আপনার ফ্রি সময়',
+  lblLevel: 'লেভেল', lblSubject: 'বিষয়', lblChapter: 'অধ্যায়', lblTopic: 'টপিক', lblHours: 'ঘণ্টা', hoursHint: '৩০ মিনিট ভালো সেশন দৈর্ঘ্য — দরকার হলে বেশি নিন।', lblYourTime: 'আপনার ফ্রি সময়',
   phTime: 'আজ সন্ধ্যা ৭টা', estTotal: 'আনুমানিক মোট:', estNote: '(চূড়ান্ত মূল্য নির্ভর করবে আপনার শিক্ষকের নিজের রেটের ওপর)',
   teachersTitle: 'আমাদের শিক্ষকগণ', myReqTitle: '🎓 আমার ক্লাসসমূহ',
   statsTitle: 'বাংলাদেশে বাড়তে থাকা একটি শিক্ষা কমিউনিটি',
@@ -1392,6 +1403,8 @@ const BN = {
   faqA5: 'একবার রেজিস্টার করুন — শেখা ও পড়ানোর জন্য একটাই অ্যাকাউন্ট — তারপর ড্যাশবোর্ড থেকে আপনার পুরো শিক্ষক প্রোফাইল সম্পূর্ণ করুন; প্রতিটি CV ঘর পূরণ করা বাধ্যতামূলক। সেভ হলেই I Need Help সাজেশনের মাধ্যমে শিক্ষার্থীরা আপনাকে খুঁজে পাবে। নিজের রেট নিজে ঠিক করুন: ঘণ্টা হিসেবে, বিডিংয়ে, অথবা সম্পূর্ণ ফ্রি — দামের কোনো সিলিং নেই।',
   faqQ6: 'microedu-র সঙ্গে যোগাযোগ করব কীভাবে?',
   faqA6: 'ফোন বা WhatsApp করুন +8801729071571 নম্বরে, অথবা ইমেইল করুন data2decision20@gmail.com-এ। প্রতিটি রিকোয়েস্ট microedu দুই পক্ষ থেকে ফাইনাল করে মিটিংয়ের ব্যবস্থা করে — সাইটে সরাসরি মেসেজ করার কোনো ব্যবস্থা নেই।',
+  faqQ7: 'রিকোয়েস্ট পেন্ডিং থেকে গেলে কী হয়?',
+  faqA7: 'কিছুই চিরদিন আটকে থাকে না। রিকোয়েস্ট পাঠানোর ৫ দিন পরও পেন্ডিং থাকলে microedu যার কাজ বাকি তাকে মনে করিয়ে দেয়। ৭ দিন পর এটি নিজে থেকেই বন্ধ হয়ে যায় এবং দুই পক্ষকে জানানো হয় — কোনো টাকা কাটা হয় না, শিক্ষার্থী যেকোনো সময় নতুন রিকোয়েস্ট পাঠাতে পারেন। নিজের পেন্ডিং রিকোয়েস্ট বাতিল করা, কিংবা শেষ হওয়া ক্লাস ড্যাশবোর্ড থেকে সরানো — যেকোনো সময় নিজেই করতে পারেন।',
 };
 const i18nOriginals = [];
 function captureOriginals() {
@@ -1411,6 +1424,22 @@ function applyLang(lang) {
   $('langEn').classList.toggle('sel', lang !== 'bn');
   $('langBn').classList.toggle('sel', lang === 'bn');
   localStorage.setItem('microedu_lang', lang);
+  rerenderDynamic();
+}
+/* Dynamic regions (request cards, banner, wallet, suggestions) render
+   their text at draw time — switching language must redraw them, or the
+   dashboard stays in the previous language. */
+function rerenderDynamic() {
+  try {
+    if (token && $('dashMain')) {
+      loadMine(); loadWallet(); loadTimebank();
+      api('/api/me').then(d => { me = d.person; showProfile(d.person, d.cv); }).catch(() => {});
+    }
+    const st = $('suggestTitle');
+    if (st && !st.classList.contains('hidden') && $('suggestBtn')) $('suggestBtn').click();
+    const ts = $('tSearch');
+    if (ts && ts.value) ts.dispatchEvent(new Event('input'));
+  } catch (e) { /* page without these regions */ }
 }
 captureOriginals();
 $('langEn').onclick = () => applyLang('en');
