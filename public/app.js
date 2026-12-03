@@ -1435,6 +1435,14 @@ const BN = {
   faqQ7: 'রিকোয়েস্ট পেন্ডিং থেকে গেলে কী হয়?',
   faqA7: 'কিছুই চিরদিন আটকে থাকে না। রিকোয়েস্ট পাঠানোর ৫ দিন পরও পেন্ডিং থাকলে microedu যার কাজ বাকি তাকে মনে করিয়ে দেয়। ৭ দিন পর এটি নিজে থেকেই বন্ধ হয়ে যায় এবং দুই পক্ষকে জানানো হয় — কোনো টাকা কাটা হয় না, শিক্ষার্থী যেকোনো সময় নতুন রিকোয়েস্ট পাঠাতে পারেন। নিজের পেন্ডিং রিকোয়েস্ট বাতিল করা, কিংবা শেষ হওয়া ক্লাস ড্যাশবোর্ড থেকে সরানো — যেকোনো সময় নিজেই করতে পারেন।',
   faqQ8: 'কেন আমি নতুন রিকোয়েস্ট পাঠাতে বা ক্লাসে যোগ দিতে পারছি না?',
+  installTitle: 'microedu অ্যাপটি নিন',
+  installText: 'আপনার ফোনে microedu ইনস্টল করুন — হোম স্ক্রিন থেকে এক ট্যাপে খুলবে, পুরো স্ক্রিনে ক্লাস হবে, আর ধীর ইন্টারনেটেও দ্রুত খুলবে। সম্পূর্ণ ফ্রি, Play Store লাগবে না।',
+  installP1: '📱 হোম স্ক্রিনে আইকন',
+  installP2: '⚡ সঙ্গে সঙ্গে খোলে',
+  installP3: '🔔 ড্যাশবোর্ডে ক্লাসের রিমাইন্ডার',
+  installIos: 'iPhone-এ: Safari-র Share বাটনে ট্যাপ করে “Add to Home Screen” চাপুন।',
+  installDone: '✔ এই ডিভাইসে অ্যাপটি ইনস্টল করা আছে।',
+  installBtn: '📲 অ্যাপ ইনস্টল করুন',
   faqA8: 'আপনার শেষ সেশন শেষ হয়েছে, কিন্তু এখনো বন্ধ করা হয়নি। ড্যাশবোর্ডে সেই ক্লাসটি খুলে Done চিহ্নিত করুন (শিক্ষক টাকা পাবেন), অথবা কারণসহ ফেরত চান (টাকা সম্পূর্ণ ফেরত পাবেন)। যেকোনো একটি করলেই নতুন রিকোয়েস্ট ও ক্লাস আবার খুলে যাবে। microedu ১ম দিন ও ৫ম দিনে মনে করিয়ে দেয়; ৭ দিন কোনো সাড়া না পেলে পেমেন্টটি নিজে থেকেই শিক্ষককে দেওয়া হয়, যাতে যে ক্লাস হয়েছে তার জন্য শিক্ষক কখনো টাকা ছাড়া না থাকেন — আর সমস্যা হলে ফেরত চাইতে আপনার হাতে পুরো ৭ দিন থাকে।',
 };
 const i18nOriginals = [];
@@ -1462,6 +1470,8 @@ function applyLang(lang) {
    dashboard stays in the previous language. */
 function rerenderDynamic() {
   try {
+    renderBottomNav();
+    renderInstallUI();
     if (token && $('dashMain')) {
       if (lastMineData) renderMine(lastMineData);
       loadMine(); loadWallet(); loadTimebank();
@@ -1479,3 +1489,85 @@ $('langBn').onclick = () => applyLang('bn');
 /* Default language (Decision B): remember the visitor's last choice;
    with no choice stored, open in Bangla first. */
 applyLang(localStorage.getItem('microedu_lang') === 'en' ? 'en' : 'bn');
+
+/* ---------- PWA: installable app + mobile bottom navigation ---------- */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+}
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.MSStream;
+let deferredInstall = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; renderInstallUI(); });
+window.addEventListener('appinstalled', () => { deferredInstall = null; try { localStorage.setItem('microedu_installed', '1'); } catch (e) {} renderInstallUI(); });
+
+async function promptInstall() {
+  if (deferredInstall) {
+    deferredInstall.prompt();
+    const choice = await deferredInstall.userChoice.catch(() => null);
+    if (choice && choice.outcome === 'accepted') deferredInstall = null;
+    renderInstallUI();
+    return;
+  }
+  if (isIOS()) { const h = $('installIos'); if (h) { h.classList.remove('hidden'); h.scrollIntoView({ behavior: 'smooth', block: 'center' }); } return; }
+  alert(L({ en: 'To install: open this site in Chrome on your Android phone, then tap Install — or use the browser menu “Install app / Add to Home screen”.', bn: 'ইনস্টল করতে: Android ফোনে Chrome-এ এই সাইটটি খুলুন, তারপর Install চাপুন — অথবা ব্রাউজার মেনু থেকে “Install app / Add to Home screen” বেছে নিন।' }));
+}
+
+function renderInstallUI() {
+  const installed = isStandalone() || localStorage.getItem('microedu_installed') === '1';
+  /* Header install button (all pages, only when install is possible). */
+  let hb = $('installHdrBtn');
+  if (!installed && deferredInstall && !hb) {
+    const actions = document.querySelector('.top-actions');
+    if (actions) {
+      hb = document.createElement('button');
+      hb.id = 'installHdrBtn'; hb.type = 'button'; hb.className = 'btn btn-primary install-hdr';
+      hb.onclick = promptInstall;
+      actions.appendChild(hb);
+    }
+  }
+  if (hb) { hb.textContent = '📲 ' + L({ en: 'Install app', bn: 'অ্যাপ ইনস্টল' }); hb.classList.toggle('hidden', installed || !deferredInstall); }
+  /* Home-page install section. */
+  const btn = $('installBtn'), done = $('installDone'), ios = $('installIos');
+  if (btn) { btn.onclick = promptInstall; btn.classList.toggle('hidden', installed); }
+  if (done) done.classList.toggle('hidden', !installed);
+  if (ios && isIOS() && !installed) ios.classList.remove('hidden');
+  /* Slim install banner under the header (dismissible for 14 days). */
+  let bar = $('installBar');
+  const dismissedAt = Number(localStorage.getItem('microedu_install_dismissed') || 0);
+  const showBar = !installed && (deferredInstall || isIOS()) && (Date.now() - dismissedAt > 14 * 86400000);
+  if (showBar && !bar) {
+    const header = document.querySelector('header.topbar');
+    if (header) {
+      bar = document.createElement('div');
+      bar.id = 'installBar'; bar.className = 'install-bar';
+      header.after(bar);
+    }
+  }
+  if (bar) {
+    bar.classList.toggle('hidden', !showBar);
+    if (showBar) bar.innerHTML = `<img src="/icon-192.png" alt="" class="install-bar-icon"><span>${esc(L({ en: 'Install the microedu app — faster, full-screen, one tap away.', bn: 'microedu অ্যাপ ইনস্টল করুন — দ্রুত, পুরো স্ক্রিনে, এক ট্যাপেই।' }))}</span><button type="button" class="btn btn-primary btn-sm" id="installBarBtn">${esc(L({ en: 'Install', bn: 'ইনস্টল' }))}</button><button type="button" class="install-bar-x" id="installBarX" aria-label="Dismiss">✕</button>`;
+    const bb = $('installBarBtn'); if (bb) bb.onclick = promptInstall;
+    const bx = $('installBarX'); if (bx) bx.onclick = () => { try { localStorage.setItem('microedu_install_dismissed', String(Date.now())); } catch (e) {} renderInstallUI(); };
+  }
+}
+
+/* Mobile bottom tab bar — app-style navigation on phones. */
+function renderBottomNav() {
+  let nav = $('bottomNav');
+  if (!nav) {
+    nav = document.createElement('nav');
+    nav.id = 'bottomNav'; nav.className = 'bottom-nav';
+    nav.setAttribute('aria-label', 'App');
+    document.body.appendChild(nav);
+  }
+  const path = location.pathname.replace(/\/$/, '') || '/';
+  const tabs = [
+    { href: '/', icon: '🏠', label: { en: 'Home', bn: 'হোম' }, match: ['/'] },
+    { href: '/help', icon: '🎓', label: { en: 'Get Help', bn: 'সাহায্য নিন' }, match: ['/help'] },
+    { href: '/dashboard', icon: '👤', label: { en: 'My Classes', bn: 'আমার ক্লাস' }, match: ['/dashboard', '/activity'] },
+    { href: '/faq', icon: '❓', label: { en: 'FAQ', bn: 'জিজ্ঞাসা' }, match: ['/faq'] }
+  ];
+  nav.innerHTML = tabs.map(t => `<a href="${t.href}" class="bn-tab${t.match.includes(path) ? ' active' : ''}"><span class="bn-ic">${t.icon}</span><span class="bn-lb">${esc(L(t.label))}</span></a>`).join('');
+}
+renderBottomNav();
+renderInstallUI();

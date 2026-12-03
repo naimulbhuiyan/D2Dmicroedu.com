@@ -395,3 +395,58 @@ button:disabled { opacity: .55; cursor: wait; }
    reason) before new requests or other classes open again. */
 .resolve-line { background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 9px 11px; }
 .refund-box { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
+
+/* ---------- PWA + mobile app feel ---------- */
+html { -webkit-tap-highlight-color: transparent; }
+body { overscroll-behavior-y: none; }
+img { max-width: 100%; }
+
+/* Install section (home) */
+.install-sec { padding: 10px 0 6px; }
+.install-card { display: flex; gap: 22px; align-items: center; background: linear-gradient(135deg, #0b5f68, #0e7c86 55%, #0aa6a6); color: #eafaf8; border-radius: 20px; padding: 28px; box-shadow: var(--shadow-lg); flex-wrap: wrap; }
+.install-icon { width: 92px; height: 92px; border-radius: 22px; flex: none; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.install-text { flex: 1; min-width: 240px; }
+.install-text h2 { color: #fff; font-size: 28px; margin: 0 0 8px; }
+.install-text p { margin: 0 0 10px; color: #d9f4f1; }
+.install-points { display: flex; gap: 16px; flex-wrap: wrap; font-weight: 700; font-size: 14px; color: #fff; }
+.install-ios { background: rgba(255,255,255,.14); border-radius: 10px; padding: 8px 12px; font-weight: 600; }
+.install-done { font-weight: 800; color: #fff; }
+.install-card .btn-primary { background: #f97316; border-color: #f97316; color: #fff; flex: none; }
+
+/* Slim install banner under the header */
+.install-bar { display: flex; align-items: center; gap: 10px; background: #083f45; color: #eafaf8; padding: 9px 14px; font-size: 14px; font-weight: 600; }
+.install-bar span { flex: 1; }
+.install-bar-icon { width: 30px; height: 30px; border-radius: 8px; flex: none; }
+.install-bar-x { background: none; border: 0; color: #bfe8e3; font-size: 16px; cursor: pointer; padding: 8px; flex: none; }
+.install-hdr { white-space: nowrap; }
+
+/* Bottom tab bar (phones) */
+.bottom-nav { display: none; }
+@media (max-width: 820px) {
+  .bottom-nav { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: rgba(255,255,255,.97); border-top: 1px solid var(--border); box-shadow: 0 -4px 18px rgba(8,63,69,.10); padding-bottom: env(safe-area-inset-bottom); }
+  .bn-tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 2px 7px; text-decoration: none; color: var(--muted); font-weight: 700; font-size: 11.5px; min-height: 54px; justify-content: center; }
+  .bn-ic { font-size: 21px; line-height: 1; }
+  .bn-tab.active { color: var(--teal); }
+  .bn-tab.active .bn-lb { color: var(--teal); }
+  body { padding-bottom: calc(62px + env(safe-area-inset-bottom)); }
+  .topbar { padding-top: env(safe-area-inset-top); }
+}
+
+/* Touch-friendly sizing on phones */
+@media (max-width: 640px) {
+  .btn { min-height: 46px; }
+  .btn-sm { min-height: 42px; padding: 9px 14px; }
+  .top-actions .btn { min-height: 40px; }
+  .lang-switch button { min-height: 38px; }
+  input, select, textarea { font-size: 16px; }
+  .stars span { font-size: 34px; padding: 4px 6px; }
+  .bell { padding: 8px 4px; }
+  .install-card { padding: 22px 18px; }
+  .install-icon { width: 68px; height: 68px; }
+  .install-text h2 { font-size: 23px; }
+  .install-card .btn-lg { width: 100%; }
+  .hero h1 { font-size: 33px; }
+  .req-card .btn { flex: 1 1 auto; }
+  .faq-item h3 { font-size: 17px; }
+  table { display: block; overflow-x: auto; }
+}

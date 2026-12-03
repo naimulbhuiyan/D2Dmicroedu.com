@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>microedu.com — Micro Edu. Support | Online 1-to-1 Tuition in Bangladesh</title>
 <meta name="description" content="microedu.com — Micro Edu. Support. Get live 1-to-1 online tuition help on any part of any subject, from verified teachers in Bangladesh. Pay in advance by bKash, full refund if there is a problem.">
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
@@ -12,6 +12,10 @@
 <link rel="stylesheet" href="/styles.css">
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#0e7c86">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="microedu">
 <link rel="apple-touch-icon" href="/icon-180.png">
 </head>
 <body>
@@ -65,6 +69,27 @@
       </div>
     </div>
   </section>
+<!-- APP / PWA -->
+  <section class="section install-sec" id="installSec">
+    <div class="wrap">
+      <div class="install-card">
+        <img src="/icon-192.png" alt="" class="install-icon">
+        <div class="install-text">
+          <h2 data-i18n="installTitle">Get the microedu app</h2>
+          <p data-i18n="installText">Install microedu on your phone — one tap from your home screen, full-screen classes, and it opens fast even on slow internet. Free, no Play Store needed.</p>
+          <div class="install-points">
+            <span data-i18n="installP1">📱 Home-screen icon</span>
+            <span data-i18n="installP2">⚡ Opens instantly</span>
+            <span data-i18n="installP3">🔔 Class reminders on your dashboard</span>
+          </div>
+          <p class="install-ios hidden" id="installIos" data-i18n="installIos">On iPhone: tap the Share button in Safari, then “Add to Home Screen”.</p>
+          <p class="install-done hidden" id="installDone" data-i18n="installDone">✔ The app is installed on this device.</p>
+        </div>
+        <button class="btn btn-primary btn-lg" id="installBtn" type="button" data-i18n="installBtn">📲 Install the app</button>
+      </div>
+    </div>
+  </section>
+
 <!-- FEATURES -->
   <section class="features wrap">
     <div class="feature-card">
