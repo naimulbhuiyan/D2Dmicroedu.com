@@ -491,6 +491,34 @@ const routes = {
     const rows = db.prepare("SELECT p.gid, p.amount_bdt, p.trxid, p.sender, t.subject, t.topic, s.name AS student_name, te.name AS teacher_name FROM payments p JOIN tuition_requests t ON t.gid=p.gid JOIN registered_people s ON s.id=t.student_id JOIN registered_people te ON te.id=t.teacher_id WHERE p.trxid IS NOT NULL AND p.verified=0 AND p.rejected=0 ORDER BY p.id DESC").all();
     send(res,200,{payments: rows});
   },
+
+  /* TEMPORARY (4 Dec 2026): remove bot test data (.test emails only).
+     Admin only. Remove after use. */
+  'POST /api/admin/cleanup-test-data': (req,res) => {
+    const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
+    if (me.id!==1) return send(res,403,{error:'microedu admin only'});
+    const bots = "SELECT id FROM registered_people WHERE email LIKE '%.test'";
+    const botGids = `SELECT gid FROM tuition_requests WHERE student_id IN (${bots}) OR teacher_id IN (${bots})`;
+    const before = db.prepare("SELECT COUNT(*) n FROM registered_people WHERE email LIKE '%.test'").get().n;
+    for (const s of [
+      `DELETE FROM feedback_evaluation WHERE person_id IN (${bots}) OR gid IN (${botGids})`,
+      `DELETE FROM wallet_entries WHERE person_id IN (${bots}) OR gid IN (${botGids})`,
+      `DELETE FROM time_entries WHERE person_id IN (${bots}) OR gid IN (${botGids})`,
+      `DELETE FROM notifications WHERE person_id IN (${bots}) OR gid IN (${botGids})`,
+      `DELETE FROM chat_messages WHERE gid IN (${botGids})`,
+      `DELETE FROM payments WHERE person_id IN (${bots}) OR gid IN (${botGids})`,
+      `DELETE FROM password_resets WHERE person_id IN (${bots}) OR email LIKE '%.test'`,
+      `DELETE FROM sessions WHERE person_id IN (${bots})`,
+      `DELETE FROM subscriptions WHERE person_id IN (${bots})`,
+      `DELETE FROM tuition_requests WHERE student_id IN (${bots}) OR teacher_id IN (${bots})`,
+      `DELETE FROM cv_details WHERE person_id IN (${bots})`,
+      `DELETE FROM subscribers WHERE email LIKE '%.test'`,
+      `DELETE FROM registered_people WHERE email LIKE '%.test'`,
+    ]) db.prepare(s).run();
+    const after = db.prepare("SELECT COUNT(*) n FROM registered_people WHERE email LIKE '%.test'").get().n;
+    const members = db.prepare('SELECT COUNT(*) n FROM registered_people').get().n;
+    send(res,200,{ok:true, bots_before: before, bots_after: after, members});
+  },
   'POST /api/payments/verify': async (req,res) => {
     const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
     if (me.id!==1) return send(res,403,{error:'microedu admin only'});
