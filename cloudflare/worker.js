@@ -833,6 +833,33 @@ const routes = {
     return send({ teachers }, 200);
   },
 
+  /* TEMPORARY (6 Dec 2026): one-time bot cleanup after Tier 1+2 tests.
+     Removed in the next commit. */
+  'POST /api/admin/cleanup-bots': async (request, db) => {
+    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
+    if (me.id !== 1) return send({ error: 'microedu admin only' }, 403);
+    const bots = (await db.prepare("SELECT id FROM registered_people WHERE email LIKE '%.test'").all()).results.map(x => x.id);
+    const stmts = [
+      "DELETE FROM feedback_evaluation WHERE person_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR gid IN (SELECT gid FROM tuition_requests WHERE student_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR teacher_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test'))",
+      "DELETE FROM wallet_entries WHERE person_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR gid IN (SELECT gid FROM tuition_requests WHERE student_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR teacher_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test'))",
+      "DELETE FROM time_entries WHERE person_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR gid IN (SELECT gid FROM tuition_requests WHERE student_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR teacher_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test'))",
+      "DELETE FROM notifications WHERE person_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR gid IN (SELECT gid FROM tuition_requests WHERE student_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR teacher_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test'))",
+      "DELETE FROM payments WHERE person_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR gid IN (SELECT gid FROM tuition_requests WHERE student_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR teacher_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test'))",
+      "DELETE FROM password_resets WHERE person_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR email LIKE '%.test'",
+      "DELETE FROM sessions WHERE person_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test')",
+      "DELETE FROM subscriptions WHERE person_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test')",
+      "DELETE FROM favourites WHERE person_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR teacher_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test')",
+      "DELETE FROM class_problems WHERE person_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR gid IN (SELECT gid FROM tuition_requests WHERE student_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR teacher_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test'))",
+      "DELETE FROM tuition_requests WHERE student_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test') OR teacher_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test')",
+      "DELETE FROM cv_details WHERE person_id IN (SELECT id FROM registered_people WHERE email LIKE '%.test')",
+      "DELETE FROM subscribers WHERE email LIKE '%.test'",
+      "DELETE FROM registered_people WHERE email LIKE '%.test'",
+    ];
+    for (const s of stmts) { try { await db.prepare(s).run(); } catch (e) { /* table may not exist in old DBs */ } }
+    const left = (await db.prepare("SELECT COUNT(*) n FROM registered_people WHERE email LIKE '%.test'").first()).n;
+    return send({ ok: true, bots_removed: bots.length, bots_left: left }, 200);
+  },
+
   /* Favourite teachers: one tap to keep a teacher for quick rebooking. */
   'POST /api/favourites/toggle': async (request, db) => {
     const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
