@@ -23,3 +23,9 @@ directory = "./public"
 binding = "DB"
 database_name = "d2d-microedu-db"
 database_id = "249b908e-4819-4cf1-9938-8598fe573751"
+
+# Background housekeeping every 5 minutes: 10-minute class reminders,
+# auto-release of unclosed sessions, stale-request closing — on time,
+# even when nobody has the site open.
+[triggers]
+crons = ["*/5 * * * *"]

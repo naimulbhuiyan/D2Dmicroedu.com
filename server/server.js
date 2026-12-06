@@ -327,7 +327,7 @@ const routes = {
     send(res,200,{found:true, person:pub(p), cv:cvOf(p.id), token});
   },
   /* Forgot password: request lands in the site owner's admin card;
-     microedu resets the account to the starter password (micro1234) and
+     microedu resets the account to the starter password (meta1234) and
      tells the member on Gmail. Same response whether the email exists. */
   'POST /api/password/forgot': async (req,res) => {
     const b = await body(req);
@@ -350,7 +350,7 @@ const routes = {
     const b = await body(req);
     const r = db.prepare('SELECT * FROM password_resets WHERE id=? AND done=0').get(Number(b.id)||0);
     if (!r) return send(res,404,{error:'Request not found'});
-    db.prepare('UPDATE registered_people SET password_hash=? WHERE id=?').run(hashPw('micro1234'), r.person_id);
+    db.prepare('UPDATE registered_people SET password_hash=? WHERE id=?').run(hashPw('meta1234'), r.person_id);
     db.prepare('UPDATE password_resets SET done=1 WHERE id=?').run(r.id);
     send(res,200,{ok:true, email:r.email});
   },
@@ -819,3 +819,6 @@ const server = http.createServer(async (req,res) => {
   fs.readFile(fp,(err,data)=>{ if(err){res.writeHead(404);return res.end('Not found');} res.writeHead(200,{'Content-Type':MIME[path.extname(fp)]||'application/octet-stream'}); res.end(data); });
 });
 server.listen(PORT, () => console.log(`microedu.com running at http://localhost:${PORT}`));
+/* Scheduled housekeeping every 5 minutes (mirrors the Worker's Cron
+   Trigger): reminders, auto-release, stale closing — on time. */
+setInterval(() => { try { sweepStale(); sweepAutoRelease(); sweepRemindSoon(); } catch { /* housekeeping must never crash the server */ } }, 5 * 60 * 1000);

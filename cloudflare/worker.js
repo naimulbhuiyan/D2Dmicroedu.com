@@ -205,6 +205,12 @@ const MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS password_resets (id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL, email TEXT NOT NULL, done INTEGER DEFAULT 0, created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL, text TEXT NOT NULL, gid TEXT, is_read INTEGER DEFAULT 0, created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS subscribers (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, created_at TEXT DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS favourites (person_id INTEGER NOT NULL, teacher_id INTEGER NOT NULL, created_at TEXT DEFAULT (datetime('now')), PRIMARY KEY (person_id, teacher_id))`,
+  `CREATE TABLE IF NOT EXISTS class_problems (id INTEGER PRIMARY KEY AUTOINCREMENT, gid TEXT NOT NULL, person_id INTEGER NOT NULL, note TEXT, created_at TEXT DEFAULT (datetime('now')))`,
+  'ALTER TABLE cv_details ADD COLUMN avail_days TEXT',
+  'ALTER TABLE cv_details ADD COLUMN avail_start TEXT',
+  'ALTER TABLE cv_details ADD COLUMN avail_end TEXT',
+  'ALTER TABLE tuition_requests ADD COLUMN responded_at TEXT',
   "ALTER TABLE tuition_requests ADD COLUMN teacher_response TEXT DEFAULT 'Waiting'",
   'ALTER TABLE tuition_requests ADD COLUMN on_hold_until TEXT',
   'ALTER TABLE payments ADD COLUMN trxid TEXT',
@@ -361,7 +367,20 @@ async function mailTo(db, personId, subject, text, env) {
 async function teacherStats(db, teacherId) {
   const c = await db.prepare("SELECT COUNT(*) AS n FROM tuition_requests WHERE teacher_id=? AND status='Done'").bind(teacherId).first();
   const r = await db.prepare("SELECT AVG(f.ranking) AS avg, COUNT(f.ranking) AS n FROM feedback_evaluation f JOIN tuition_requests t ON t.gid=f.gid WHERE t.teacher_id=? AND f.ranking IS NOT NULL").bind(teacherId).first();
-  return { completed: c ? c.n : 0, rating_avg: r && r.avg !== null ? Math.round(Number(r.avg) * 10) / 10 : null, rating_count: r ? r.n : 0 };
+  /* Trust signals: how fast this teacher usually answers, and how many
+     students came back for a second class. */
+  const resp = await db.prepare("SELECT AVG((julianday(responded_at)-julianday(created_at))*1440) AS mins, COUNT(*) AS n FROM tuition_requests WHERE teacher_id=? AND responded_at IS NOT NULL").bind(teacherId).first();
+  const rep = await db.prepare("SELECT COUNT(*) AS n FROM (SELECT student_id FROM tuition_requests WHERE teacher_id=? AND status='Done' GROUP BY student_id HAVING COUNT(*)>=2)").bind(teacherId).first();
+  return { completed: c ? c.n : 0, rating_avg: r && r.avg !== null ? Math.round(Number(r.avg) * 10) / 10 : null, rating_count: r ? r.n : 0, response_avg_min: resp && resp.mins !== null ? Math.round(Number(resp.mins)) : null, repeat_students: rep ? rep.n : 0 };
+}
+/* Profile completeness: 8 CV fields + photo + structured availability. */
+function completeness(p, cv) {
+  if (!cv) return 0;
+  const fields = ['education', 'university', 'profession', 'experience', 'speciality', 'subjects', 'level', 'address'];
+  let n = fields.filter(f => cv[f]).length;
+  if (p && p.photo_data) n++;
+  if (cv.avail_days) n++;
+  return Math.round(n / 10 * 100);
 }
 
 const pub = p => p && ({
@@ -688,7 +707,7 @@ const routes = {
 
   /* Forgot password: the member asks from the sign-in page; the request
      lands in the site owner's admin card, microedu resets the account to
-     the common starter password (micro1234) and tells the member on
+     the common starter password (meta1234) and tells the member on
      Gmail. The member then signs in and changes it. The response is the
      same whether or not the email exists, so accounts cannot be probed. */
   'POST /api/password/forgot': async (request, db) => {
@@ -717,7 +736,7 @@ const routes = {
     const b = await body(request);
     const r = await db.prepare('SELECT * FROM password_resets WHERE id=? AND done=0').bind(Number(b.id) || 0).first();
     if (!r) return send({ error: 'Request not found' }, 404);
-    await db.prepare('UPDATE registered_people SET password_hash=? WHERE id=?').bind(await hashPw('micro1234'), r.person_id).run();
+    await db.prepare('UPDATE registered_people SET password_hash=? WHERE id=?').bind(await hashPw('meta1234'), r.person_id).run();
     await db.prepare('UPDATE password_resets SET done=1 WHERE id=?').bind(r.id).run();
     return send({ ok: true, email: r.email }, 200);
   },
@@ -1324,5 +1343,14 @@ export default {
     return new Response('microedu.com — API is running. Static assets are served via the ASSETS binding (see wrangler.toml / docs/CLOUDFLARE.md).', {
       status: 200, headers: { 'Content-Type': 'text/plain' },
     });
+  },
+  /* Scheduled housekeeping (Cron Trigger, every 5 minutes): class
+     reminders, auto-release and stale-request closing run on time even
+     when nobody has the site open. */
+  async scheduled(event, env, ctx) {
+    try { await ensureDb(env.DB); } catch { /* proceed */ }
+    await sweepStale(env.DB);
+    await sweepAutoRelease(env.DB);
+    await sweepRemindSoon(env.DB, env);
   },
 };
