@@ -1105,7 +1105,7 @@ function renderChecklist(d) {
   const isTeacher = !!(window.myCv && Number(window.myCv.teacher_ready || 0));
   const hasAvail = !!(window.myCv && window.myCv.avail_days);
   const steps = [
-    { done: hasPhoto, text: L({ en: 'Add your profile picture', bn: 'প্রোফাইল ছবি যোগ করুন' }), act: `<button class="btn btn-ghost btn-sm" type="button" onclick="showTab('profile');setTimeout(()=>document.getElementById('profileBox')?.scrollIntoView({behavior:'smooth'}),80)">${esc(L({ en: 'Add photo', bn: 'ছবি যোগ করুন' }))}</button>` },
+    { done: hasPhoto, text: L({ en: 'Add your profile picture', bn: 'প্রোফাইল ছবি যোগ করুন' }), act: `<button class="btn btn-ghost btn-sm" type="button" onclick="scrollToProfile()">${esc(L({ en: 'Add photo', bn: 'ছবি যোগ করুন' }))}</button>` },
     { done: hasClass, text: L({ en: 'Book your first class', bn: 'প্রথম ক্লাস বুক করুন' }), act: `<a class="btn btn-ghost btn-sm" href="help">${esc(L({ en: 'Find a teacher', bn: 'শিক্ষক খুঁজুন' }))}</a>` },
     { done: isTeacher && hasAvail, text: isTeacher ? L({ en: 'Set the days you can teach', bn: 'কোন কোন দিন পড়াতে পারবেন ঠিক করুন' }) : L({ en: 'Want to teach? Complete your teacher profile', bn: 'পড়াতে চান? শিক্ষক প্রোফাইল সম্পূর্ণ করুন' }), act: `<button class="btn btn-ghost btn-sm" type="button" onclick="editTeacherProfile()">${esc(L({ en: 'Teacher profile', bn: 'শিক্ষক প্রোফাইল' }))}</button>` },
   ];
@@ -1242,12 +1242,13 @@ function renderMine(d) {
     loadWallet();
 }
 /* ---------- dashboard view toggle: As Student / As Teacher ---------- */
-/* ---------- dashboard tabs: Profile / Student / Teacher ----------
-   Three tabs (user rule 6 Dec 2026). The Teacher tab appears only for
-   members who completed a teacher profile — nobody is marked teacher
-   or student anywhere; the tab simply opens once they register to
-   teach. The Student/Teacher choice still drives the flow card and
-   the do-now banner through microedu_dash_view. */
+/* ---------- dashboard layout: Profile left, Student/Teacher flip ----------
+   Two columns (user rule 6 Dec 2026): the Profile column is always
+   open on the left — profile, do-now banner, admin card, checklist,
+   time bank and feedback live there. The right column flips between
+   Student and Teacher; the Teacher side appears only for members who
+   completed a teacher profile — nobody is marked teacher or student
+   anywhere. On phones the columns stack, profile first. */
 function isTeacherReady() { return !!(window.myCv && Number(window.myCv.teacher_ready || 0)); }
 function teacherTabVisible() {
   if (isTeacherReady()) return true;
@@ -1257,36 +1258,38 @@ function currentTab() {
   let t = 'student';
   try { t = localStorage.getItem('microedu_dash_tab') || 'student'; } catch (e) { /* ignore */ }
   if (t === 'teacher' && !teacherTabVisible()) t = 'student';
-  if (!['profile', 'student', 'teacher'].includes(t)) t = 'student';
+  if (t !== 'teacher') t = 'student';
   return t;
 }
 function applyTabs() {
   if (!$('dashMain')) return;
   const tab = currentTab();
   const show = (id, yes) => { const el = $(id); if (el) el.classList.toggle('hidden', !yes); };
-  show('tabProfile', tab === 'profile');
   show('tabStudent', tab === 'student');
   show('tabTeacher', tab === 'teacher');
   show('tabBtnTeacher', teacherTabVisible());
   const sel = (id, yes) => { const el = $(id); if (el) el.classList.toggle('sel', yes); };
-  sel('tabBtnProfile', tab === 'profile');
   sel('tabBtnStudent', tab === 'student');
   sel('tabBtnTeacher', tab === 'teacher');
-  /* Inside the Teacher tab the teacher profile card is always present;
-     the summary/form choice is handled by showTeacherForm. */
+  /* Inside the Teacher side the teacher profile card is always
+     present; the summary/form choice is handled by showTeacherForm. */
   show('teacherCard', true);
   renderFlow(lastMineData);
   renderBanner(lastMineData);
 }
 window.showTab = name => {
+  if (name === 'profile') { scrollToProfile(); return; }
   if (name === 'teacher' && !teacherTabVisible()) name = 'student';
   try { localStorage.setItem('microedu_dash_tab', name); } catch (e) { /* ignore */ }
-  if (name === 'student' || name === 'teacher') { try { localStorage.setItem('microedu_dash_view', name); } catch (e) { /* ignore */ } }
+  try { localStorage.setItem('microedu_dash_view', name); } catch (e) { /* ignore */ }
   applyTabs();
+};
+window.scrollToProfile = () => {
+  const el = $('profileCol') || $('profileBox');
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
 function applyDashView() { applyTabs(); }
 window.setDashView = v => showTab(v === 'teacher' ? 'teacher' : 'student');
-on('tabBtnProfile', 'onclick', () => showTab('profile'));
 on('tabBtnStudent', 'onclick', () => showTab('student'));
 on('tabBtnTeacher', 'onclick', () => showTab('teacher'));
 /* Profile tab card: the doorway to teaching. Teachers get a shortcut
