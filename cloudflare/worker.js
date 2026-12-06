@@ -680,13 +680,22 @@ const routes = {
     const pricing = ['hourly', 'bidding', 'free'].includes(cv.pricing_type) ? cv.pricing_type : 'hourly';
     const rate = pricing === 'free' ? 0 : (Number(cv.rate_bdt_per_hour) || 500);
     const acceptsTime = cv.accepts_time_exchange ? 1 : 0;
+    /* Structured availability: days + daily window. available_time keeps
+       a readable summary for older displays. */
+    const DAYS = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+    const availDays = Array.isArray(cv.avail_days) ? cv.avail_days.filter(d => DAYS.includes(d)) : (typeof cv.avail_days === 'string' ? cv.avail_days.split(',').map(s => s.trim()).filter(d => DAYS.includes(d)) : []);
+    const okTime = t => /^([01]\d|2[0-3]):[0-5]\d$/.test(t || '');
+    const availStart = okTime(cv.avail_start) ? cv.avail_start : null;
+    const availEnd = okTime(cv.avail_end) ? cv.avail_end : null;
+    const fmtT = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); const ap = h >= 12 ? 'pm' : 'am'; return ((h % 12) || 12) + (m ? ':' + String(m).padStart(2, '0') : '') + ap; };
+    const availText = availDays.length ? availDays.join(', ') + (availStart && availEnd ? ' · ' + fmtT(availStart) + '–' + fmtT(availEnd) : '') : (cv.available_time || null);
     const existing = await cvOf(db, me.id);
     if (existing) {
-      await db.prepare('UPDATE cv_details SET education=?,university=?,profession=?,position=?,experience=?,speciality=?,subjects=?,level=?,address=?,available_time=?,rate_bdt_per_hour=?,pricing_type=?,expertise_time=?,teacher_ready=1,accepts_time_exchange=?,cv_file_name=? WHERE person_id=?')
-        .bind(cv.education, cv.university, cv.profession, cv.position || null, cv.experience, cv.speciality, cv.subjects, cv.level, cv.address, cv.available_time || null, rate, pricing, cv.expertise_time || null, acceptsTime, cv.cv_file_name || existing.cv_file_name || null, me.id).run();
+      await db.prepare('UPDATE cv_details SET education=?,university=?,profession=?,position=?,experience=?,speciality=?,subjects=?,level=?,address=?,available_time=?,rate_bdt_per_hour=?,pricing_type=?,expertise_time=?,teacher_ready=1,accepts_time_exchange=?,cv_file_name=?,avail_days=?,avail_start=?,avail_end=? WHERE person_id=?')
+        .bind(cv.education, cv.university, cv.profession, cv.position || null, cv.experience, cv.speciality, cv.subjects, cv.level, cv.address, availText, rate, pricing, cv.expertise_time || null, acceptsTime, cv.cv_file_name || existing.cv_file_name || null, availDays.join(',') || null, availStart, availEnd, me.id).run();
     } else {
-      await db.prepare('INSERT INTO cv_details(person_id,education,university,profession,position,experience,speciality,subjects,level,address,available_time,rate_bdt_per_hour,pricing_type,expertise_time,teacher_ready,accepts_time_exchange,cv_file_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        .bind(me.id, cv.education, cv.university, cv.profession, cv.position || null, cv.experience, cv.speciality, cv.subjects, cv.level, cv.address, cv.available_time || null, rate, pricing, cv.expertise_time || null, 1, acceptsTime, cv.cv_file_name || null).run();
+      await db.prepare('INSERT INTO cv_details(person_id,education,university,profession,position,experience,speciality,subjects,level,address,available_time,rate_bdt_per_hour,pricing_type,expertise_time,teacher_ready,accepts_time_exchange,cv_file_name,avail_days,avail_start,avail_end) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .bind(me.id, cv.education, cv.university, cv.profession, cv.position || null, cv.experience, cv.speciality, cv.subjects, cv.level, cv.address, availText, rate, pricing, cv.expertise_time || null, 1, acceptsTime, cv.cv_file_name || null, availDays.join(',') || null, availStart, availEnd).run();
     }
     return send({ person: pub(me), cv: await cvOf(db, me.id) }, 200);
   },
@@ -818,9 +827,41 @@ const routes = {
        contact details are never included (see pubCard). */
     const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
     const rows = (await db.prepare('SELECT p.* FROM registered_people p JOIN cv_details c ON c.person_id=p.id WHERE c.teacher_ready=1 ORDER BY p.id').all()).results;
+    const favs = new Set(((await db.prepare('SELECT teacher_id FROM favourites WHERE person_id=?').bind(me.id).all()).results || []).map(x => x.teacher_id));
     const teachers = [];
-    for (const p of rows) teachers.push({ ...pubCard(p), cv: await cvOf(db, p.id), ...(await teacherStats(db, p.id)) });
+    for (const p of rows) { const cv = await cvOf(db, p.id); teachers.push({ ...pubCard(p), cv, ...(await teacherStats(db, p.id)), completeness: completeness(p, cv), fav: favs.has(p.id) }); }
     return send({ teachers }, 200);
+  },
+
+  /* Favourite teachers: one tap to keep a teacher for quick rebooking. */
+  'POST /api/favourites/toggle': async (request, db) => {
+    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
+    const b = await body(request);
+    const tid = Number(b.teacher_id) || 0;
+    if (!tid || tid === me.id) return send({ error: 'Teacher not found' }, 400);
+    const t = await db.prepare('SELECT id FROM registered_people WHERE id=?').bind(tid).first();
+    if (!t) return send({ error: 'Teacher not found' }, 404);
+    const has = await db.prepare('SELECT 1 AS x FROM favourites WHERE person_id=? AND teacher_id=?').bind(me.id, tid).first();
+    if (has) { await db.prepare('DELETE FROM favourites WHERE person_id=? AND teacher_id=?').bind(me.id, tid).run(); return send({ ok: true, fav: false }, 200); }
+    await db.prepare('INSERT INTO favourites(person_id,teacher_id) VALUES(?,?)').bind(me.id, tid).run();
+    return send({ ok: true, fav: true }, 200);
+  },
+
+  /* In-class problem report: either participant can raise it during (or
+     just after) a class. It is timestamped, microedu admin is alerted
+     at once, and the record protects the student's refund right. */
+  'POST /api/requests/problem': async (request, db, env) => {
+    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
+    const b = await body(request);
+    const r = await db.prepare('SELECT * FROM tuition_requests WHERE gid=?').bind(b.gid || '').first();
+    if (!r) return send({ error: 'Request not found' }, 404);
+    if (r.student_id !== me.id && r.teacher_id !== me.id) return send({ error: 'Only this class’s student and teacher can report a problem' }, 403);
+    if (!['Confirm', 'Ongoing', 'Done'].includes(r.status)) return send({ error: 'Problems can be reported for a confirmed class' }, 400);
+    const note = String(b.note || '').trim().slice(0, 500);
+    await db.prepare('INSERT INTO class_problems(gid,person_id,note) VALUES(?,?,?)').bind(r.gid, me.id, note || null).run();
+    await notify(db, 1, '🆘 Problem reported in class ' + r.subject + ' · ' + r.topic + ' (GID ' + r.gid + ') by ' + me.name + (note ? ': ' + note : ''), r.gid);
+    await mailTo(db, 1, 'microedu class problem — ' + r.subject, 'Problem reported by ' + me.name + ' in class ' + r.subject + ' · ' + r.topic + ' (GID ' + r.gid + ')' + (note ? ': ' + note : ''), env);
+    return send({ ok: true }, 200);
   },
 
   'POST /api/subscriptions': async (request, db) => {
@@ -915,7 +956,7 @@ const routes = {
   'GET /api/payments/to-verify': async (request, db) => {
     const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
     if (me.id !== 1) return send({ error: 'microedu admin only' }, 403);
-    const rows = (await db.prepare("SELECT p.gid, p.amount_bdt, p.trxid, p.sender, t.subject, t.topic, s.name AS student_name, te.name AS teacher_name FROM payments p JOIN tuition_requests t ON t.gid=p.gid JOIN registered_people s ON s.id=t.student_id JOIN registered_people te ON te.id=t.teacher_id WHERE p.trxid IS NOT NULL AND p.verified=0 AND p.rejected=0 ORDER BY p.id DESC").all()).results;
+    const rows = (await db.prepare("SELECT p.gid, p.amount_bdt, p.trxid, p.sender, p.created_at AS payment_at, t.subject, t.topic, s.name AS student_name, s.phone AS student_phone, s.mobile AS student_mobile, te.name AS teacher_name FROM payments p JOIN tuition_requests t ON t.gid=p.gid JOIN registered_people s ON s.id=t.student_id JOIN registered_people te ON te.id=t.teacher_id WHERE p.trxid IS NOT NULL AND p.verified=0 AND p.rejected=0 ORDER BY p.id ASC").all()).results;
     return send({ payments: rows }, 200);
   },
 
@@ -1005,9 +1046,9 @@ const routes = {
     if (onHold(r)) return send({ error: 'This request is on hold for a day — the student is trying another teacher for this help first' }, 400);
     if (!['Accepted', 'Declined'].includes(b.response)) return send({ error: 'response must be Accepted or Declined' }, 400);
     if (b.response === 'Declined') {
-      await db.prepare("UPDATE tuition_requests SET teacher_response='Declined', status='Cancelled' WHERE gid=?").bind(r.gid).run();
+      await db.prepare("UPDATE tuition_requests SET teacher_response='Declined', status='Cancelled', responded_at=datetime('now') WHERE gid=?").bind(r.gid).run();
     } else {
-      await db.prepare("UPDATE tuition_requests SET teacher_response='Accepted' WHERE gid=?").bind(r.gid).run();
+      await db.prepare("UPDATE tuition_requests SET teacher_response='Accepted', responded_at=datetime('now') WHERE gid=?").bind(r.gid).run();
     }
     await notify(db, r.student_id, b.response === 'Accepted'
       ? '✅ ' + me.name + ' accepted your request — ' + r.subject + ' · ' + r.topic + '. You can now pay in My Requests.'
@@ -1062,7 +1103,7 @@ const routes = {
     if (r.student_id !== me.id && r.teacher_id !== me.id) return send({ error: 'Only this class\u2019s student and teacher can ask for more time' }, 403);
     /* Extra time only makes sense for a live, confirmed class. */
     if (!['Confirm', 'Ongoing'].includes(r.status)) return send({ error: 'Only a confirmed class can ask for more time' }, 400);
-    const mins = [30, 60].includes(Number(b.minutes)) ? Number(b.minutes) : 30;
+    const mins = [15, 30, 60].includes(Number(b.minutes)) ? Number(b.minutes) : 30;
     await db.prepare("UPDATE tuition_requests SET extension_status='Requested', extension_minutes=? WHERE gid=?").bind(mins, r.gid).run();
     const updated = await db.prepare('SELECT * FROM tuition_requests WHERE gid=?').bind(r.gid).first();
     return send({ request: stripLink(updated) }, 200);
@@ -1268,6 +1309,7 @@ const routes = {
     const words = [...new Set(((q.get('subject') || '') + ' ' + (q.get('topic') || '') + ' ' + (q.get('chapter') || '')).toLowerCase().split(/[^a-z0-9\u0980-\u09FF]+/).filter(w => w.length >= 3))];
     const level = (q.get('level') || '').toLowerCase().trim();
     const rows = (await db.prepare('SELECT p.* FROM registered_people p JOIN cv_details c ON c.person_id=p.id WHERE c.teacher_ready=1 ORDER BY p.id').all()).results;
+    const favSet = new Set(((await db.prepare('SELECT teacher_id FROM favourites WHERE person_id=?').bind(me.id).all()).results || []).map(x => x.teacher_id));
     const scored = [];
     for (const p of rows) {
       const cv = await cvOf(db, p.id);
@@ -1275,7 +1317,7 @@ const routes = {
       const matched = words.filter(w => hay.includes(w));
       let score = matched.length;
       if (level && (cv.level || '').toLowerCase().includes(level)) score += 2;
-      scored.push({ ...pubCard(p), cv, match_score: score, matched, ...(await teacherStats(db, p.id)) });
+      scored.push({ ...pubCard(p), cv, match_score: score, matched, ...(await teacherStats(db, p.id)), completeness: completeness(p, cv), fav: favSet.has(p.id) });
     }
     scored.sort((a, b) => b.match_score - a.match_score || (Number(a.cv.rate_bdt_per_hour) || 0) - (Number(b.cv.rate_bdt_per_hour) || 0));
     return send({ teachers: scored.slice(0, 6) }, 200);

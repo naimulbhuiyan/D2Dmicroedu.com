@@ -526,3 +526,59 @@ html, body { overflow-x: hidden; overflow-x: clip; }
 .cr-end { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 18px; margin-top: 10px; }
 .cr-end textarea { width: 100%; }
 @media (max-width: 640px) { #crFrame { height: 62vh; } .cr-head h2 { font-size: 18px; } }
+
+/* ---------- Tier 1+2 UX (6 Dec 2026) ---------- */
+body.big-text { font-size: 112.5%; }
+body.big-text p, body.big-text li, body.big-text .t-meta, body.big-text label { line-height: 1.65; }
+.textsize-btn { font-weight: 800; min-width: 44px; }
+.today-strip { margin-top: 14px; }
+.today-in { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: linear-gradient(90deg, #e6f6f7, #fff7ed); border: 1px solid var(--border); border-radius: 14px; padding: 12px 16px; box-shadow: var(--shadow); }
+.today-label { font-weight: 800; color: var(--teal-dark); }
+.today-actions { font-weight: 700; color: var(--orange); text-decoration: none; }
+.cd-chip { display: inline-block; background: #e6f6f7; color: var(--teal-dark); border: 1px solid #bfe3e6; border-radius: 999px; padding: 2px 10px; font-size: 13px; font-weight: 700; margin-top: 4px; }
+.cal-links { font-size: 13.5px; }
+.cal-links a { color: var(--teal); font-weight: 600; }
+.fav-btn { margin-left: auto; background: none; border: 0; font-size: 24px; line-height: 1; color: #c9a227; cursor: pointer; padding: 6px; min-width: 44px; min-height: 44px; }
+.fav-btn.on { color: #f59e0b; }
+.trust-line { color: var(--teal-dark); }
+.chip.avail-today { background: #dcfce7; color: #166534; border-color: #bbf7d0; }
+.suggest-tools { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin: 10px 0 14px; background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; }
+.suggest-tools select { width: auto; display: inline-block; }
+.tool-check { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; cursor: pointer; min-height: 36px; }
+.bkash-steps { margin: 8px 0 8px 20px; padding: 0; }
+.bkash-steps li { margin: 3px 0; }
+.trx-hint { font-size: 13px; margin: 4px 0 0; min-height: 16px; }
+.trx-hint.ok { color: #166534; }
+.trx-hint.warn { color: #b45309; }
+.trx-good { color: #166534; }
+.trx-bad { color: #b91c1c; }
+.match-yes { color: #166534; font-weight: 700; }
+.match-no { color: #b45309; font-weight: 700; }
+.rebook-box { background: #f0fdf9; border: 1px solid #bbf7d0; border-radius: 12px; padding: 12px 14px; margin-top: 10px; }
+.skel-card { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-bottom: 12px; }
+.skel { border-radius: 8px; background: linear-gradient(90deg, #eef2f3 25%, #f8fafb 50%, #eef2f3 75%); background-size: 200% 100%; animation: skelShimmer 1.2s infinite; }
+.skel-line { height: 14px; margin: 8px 0; }
+.skel-line.w60 { width: 60%; }
+.skel-line.w40 { width: 40%; }
+@keyframes skelShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+.checklist { list-style: none; margin: 10px 0; padding: 0; }
+.checklist li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--border); flex-wrap: wrap; }
+.checklist li.done { color: var(--muted); }
+.learn-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 10px 0; }
+.learn-stat { background: #f6fbfb; border: 1px solid var(--border); border-radius: 12px; padding: 10px; text-align: center; }
+.learn-stat b { display: block; font-size: 20px; color: var(--teal-dark); }
+.learn-stat span { font-size: 12.5px; color: var(--muted); }
+.day-picker { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.day-picker label { display: inline-flex; align-items: center; gap: 5px; background: #f6fbfb; border: 1px solid var(--border); border-radius: 999px; padding: 7px 12px; font-weight: 700; cursor: pointer; min-height: 40px; }
+.day-picker input { width: auto; }
+.avail-times { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.avail-times input[type="time"] { width: auto; }
+.dt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 14px 0; }
+.dt-video { width: 100%; border-radius: 12px; background: #111; aspect-ratio: 4/3; object-fit: cover; }
+.mic-meter { height: 18px; background: #eef2f3; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+.mic-fill { height: 100%; width: 0; background: linear-gradient(90deg, var(--teal), #22c55e); transition: width .12s; }
+@media (max-width: 640px) {
+  .learn-grid { grid-template-columns: repeat(2, 1fr); }
+  .today-in { flex-direction: column; align-items: flex-start; }
+  .suggest-tools { gap: 8px; }
+}

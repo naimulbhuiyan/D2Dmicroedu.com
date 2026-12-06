@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Test camera & mic — microedu.com</title>
+<meta name="description" content="Check your camera, microphone and speaker before your microedu class.">
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0e7c86">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="microedu">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="/" aria-label="microedu.com home">
+      <img src="/logo.svg" alt="" class="brand-mark">
+      <span class="brand-name">micro<span class="b-teal">edu</span><span class="b-orange">.com</span></span>
+    </a>
+    <div class="top-actions">
+      <a class="btn btn-ghost btn-sm" href="dashboard" data-i18n="navDashboard">Dashboard</a>
+    </div>
+  </div>
+</header>
+
+<main class="cr-wrap" id="deviceTestMain">
+  <div class="cr-head">
+    <h2>📷 <span data-i18n="dtTitle">Test your camera & microphone</span></h2>
+  </div>
+  <p class="muted" data-i18n="dtIntro">Do this 5 minutes before class. Nothing is recorded or sent anywhere — the test runs only in your browser.</p>
+  <div class="dt-grid">
+    <div class="card dt-card">
+      <h3 data-i18n="dtCam">1. Camera</h3>
+      <video id="dtVideo" autoplay playsinline muted class="dt-video hidden"></video>
+      <p class="muted" id="dtCamState" data-i18n="dtCamWait">Camera not started yet.</p>
+      <p><button class="btn btn-primary btn-sm" type="button" id="dtCamBtn" data-i18n="dtCamBtn">Start camera & mic test</button></p>
+    </div>
+    <div class="card dt-card">
+      <h3 data-i18n="dtMic">2. Microphone</h3>
+      <div class="mic-meter"><div class="mic-fill" id="dtMicFill"></div></div>
+      <p class="muted" id="dtMicState" data-i18n="dtMicWait">Speak after starting the test — the bar should move.</p>
+    </div>
+    <div class="card dt-card">
+      <h3 data-i18n="dtSpk">3. Speaker</h3>
+      <p><button class="btn btn-ghost btn-sm" type="button" id="dtSpkBtn" data-i18n="dtSpkBtn">🔊 Play test sound</button></p>
+      <p class="muted" data-i18n="dtSpkNote">You should hear a short beep. If not, check your volume.</p>
+    </div>
+  </div>
+  <div class="card hidden" id="dtHelp">
+    <h3 data-i18n="dtHelpTitle">Camera or mic blocked?</h3>
+    <ol class="bkash-steps">
+      <li data-i18n="dtHelp1">Tap the lock / camera icon in your browser’s address bar and allow camera + microphone for this site.</li>
+      <li data-i18n="dtHelp2">Close other apps that may be using the camera (Zoom, Meet, camera app).</li>
+      <li data-i18n="dtHelp3">Reload this page and start the test again.</li>
+    </ol>
+  </div>
+  <p><a class="btn btn-primary" href="dashboard" data-i18n="dtBack">Back to dashboard</a></p>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

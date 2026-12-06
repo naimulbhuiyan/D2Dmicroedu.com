@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS cv_details (
   profession TEXT NOT NULL, position TEXT,
   experience TEXT NOT NULL, speciality TEXT NOT NULL,
   subjects TEXT NOT NULL, level TEXT NOT NULL,
-  address TEXT NOT NULL, available_time TEXT,
+  address TEXT NOT NULL, available_time TEXT, avail_days TEXT, avail_start TEXT, avail_end TEXT,
   rate_bdt_per_hour REAL NOT NULL DEFAULT 500,
   pricing_type TEXT DEFAULT 'hourly',
   expertise_time TEXT,
@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS tuition_requests (
   amount_bdt REAL NOT NULL,
   available_time TEXT,
   pay_with TEXT DEFAULT 'money',
-  teacher_response TEXT DEFAULT 'Waiting',
+  teacher_response TEXT DEFAULT 'Waiting', responded_at TEXT
   on_hold_until TEXT,
   hidden_student INTEGER DEFAULT 0,
   hidden_teacher INTEGER DEFAULT 0,
@@ -159,5 +159,16 @@ CREATE INDEX IF NOT EXISTS idx_notif_person ON notifications(person_id);
 CREATE TABLE IF NOT EXISTS subscribers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   email TEXT NOT NULL UNIQUE,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS favourites (
+  person_id INTEGER NOT NULL, teacher_id INTEGER NOT NULL,
+  created_at TEXT DEFAULT (datetime('now')),
+  PRIMARY KEY (person_id, teacher_id)
+);
+CREATE TABLE IF NOT EXISTS class_problems (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, gid TEXT NOT NULL,
+  person_id INTEGER NOT NULL, note TEXT,
   created_at TEXT DEFAULT (datetime('now'))
 );

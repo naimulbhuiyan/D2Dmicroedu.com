@@ -187,7 +187,10 @@ on('teacherForm', 'onsubmit', async e => {
     education: $('tEducation').value, university: $('tUniversity').value, profession: $('tProfession').value,
     position: $('tPosition').value, experience: $('tExperience').value, speciality: $('tSpeciality').value,
     subjects: $('tSubjects').value, level: $('tLevel').value, address: $('tAddress').value,
-    available_time: $('tAvail').value, rate_bdt_per_hour: $('tRate').value,
+    available_time: $('tAvail').value,
+    avail_days: [...document.querySelectorAll('#tAvailDays input:checked')].map(c => c.value),
+    avail_start: ($('tAvailStart') || {}).value || '', avail_end: ($('tAvailEnd') || {}).value || '',
+    rate_bdt_per_hour: $('tRate').value,
     pricing_type: $('tPricing').value, expertise_time: $('tExpTime').value,
     accepts_time_exchange: $('tTimeEx').checked,
     cv_file_name: $('tFile').files[0] ? $('tFile').files[0].name : '',
@@ -207,6 +210,10 @@ function prefillTeacherForm(cv) {
   set('tPosition', cv.position); set('tExperience', cv.experience); set('tSpeciality', cv.speciality);
   set('tSubjects', cv.subjects); set('tLevel', cv.level); set('tAddress', cv.address);
   set('tAvail', cv.available_time); set('tExpTime', cv.expertise_time);
+  const days = String(cv.avail_days || '').split(',').map(s => s.trim()).filter(Boolean);
+  document.querySelectorAll('#tAvailDays input').forEach(c => { c.checked = days.includes(c.value); });
+  if (cv.avail_start && $('tAvailStart')) $('tAvailStart').value = cv.avail_start;
+  if (cv.avail_end && $('tAvailEnd')) $('tAvailEnd').value = cv.avail_end;
   if (cv.pricing_type && $('tPricing')) $('tPricing').value = cv.pricing_type;
   if (cv.rate_bdt_per_hour && $('tRate')) $('tRate').value = cv.rate_bdt_per_hour;
   if ($('tTimeEx')) $('tTimeEx').checked = !!Number(cv.accepts_time_exchange || 0);
@@ -375,6 +382,7 @@ function shrinkPhoto(file) {
 
 function showProfile(p, cv) {
   if (!p || !$('profileBox')) return;
+  window.myCv = cv || null;
   $('profileBox').classList.remove('hidden');
   /* Signed in: the sign-in form goes away and the full dashboard page
      (teacher profile, wallet, time bank, requests) opens. Logged out,
@@ -454,6 +462,103 @@ async function loadSubscribers() {
 function calcTotal() { const h = Number($('qHours').value) || 0.5; $('qTotal').textContent = 'BDT ' + (h * 500); }
 on('qHours', 'oninput', calcTotal);
 
+/* ---------- Tier 1+2 helpers (6 Dec 2026) ---------- */
+/* Availability display: structured days + window when the teacher set
+   them; falls back to the free-text available_time. */
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function fmtClock(t) { if (!t) return ''; const [h, m] = String(t).split(':').map(Number); if (isNaN(h)) return ''; const ap = h >= 12 ? 'pm' : 'am'; return ((h % 12) || 12) + (m ? ':' + String(m).padStart(2, '0') : '') + ap; }
+function availInfo(cv) {
+  if (!cv) return null;
+  const days = String(cv.avail_days || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (!days.length) return null;
+  const today = DAY_NAMES[new Date().getDay()];
+  const win = cv.avail_start && cv.avail_end ? fmtClock(cv.avail_start) + '–' + fmtClock(cv.avail_end) : '';
+  if (days.includes(today)) return { today: true, text: L({ en: 'Available today', bn: 'আজ পাওয়া যাবে' }) + (win ? ' · ' + win : '') };
+  for (let i = 1; i <= 7; i++) { const d = DAY_NAMES[(new Date().getDay() + i) % 7]; if (days.includes(d)) return { today: false, text: L({ en: 'Next: ' + d, bn: 'পরবর্তী: ' + d }) + (win ? ' · ' + win : '') }; }
+  return { today: false, text: days.join(', ') + (win ? ' · ' + win : '') };
+}
+function trustLine(t) {
+  const bits = [];
+  if (t.response_avg_min !== null && t.response_avg_min !== undefined) {
+    const m = Number(t.response_avg_min);
+    bits.push('⚡ ' + L({ en: 'Usually replies in ~' + (m < 60 ? Math.max(1, m) + ' min' : (Math.round(m / 6) / 10) + ' hr'), bn: 'সাধারণত ~' + (m < 60 ? Math.max(1, m) + ' মিনিটে' : (Math.round(m / 6) / 10) + ' ঘণ্টায়') + ' উত্তর দেন' }));
+  }
+  if (Number(t.repeat_students) > 0) bits.push('🔁 ' + L({ en: t.repeat_students + ' student' + (t.repeat_students > 1 ? 's' : '') + ' came back', bn: t.repeat_students + ' জন ছাত্র আবার এসেছেন' }));
+  if (t.completeness !== undefined && t.completeness !== null) bits.push('📋 ' + L({ en: 'Profile ' + t.completeness + '% complete', bn: 'প্রোফাইল ' + t.completeness + '% সম্পূর্ণ' }));
+  return bits.length ? `<p class="t-meta trust-line">${bits.map(esc).join(' · ')}</p>` : '';
+}
+function favBtnHtml(t) {
+  return `<button type="button" class="fav-btn${t.fav ? ' on' : ''}" data-fav="${t.id}" onclick="toggleFav(${t.id}, this)" title="${esc(L({ en: 'Save as favourite teacher', bn: 'পছন্দের শিক্ষক হিসেবে রাখুন' }))}" aria-label="favourite">${t.fav ? '★' : '☆'}</button>`;
+}
+window.toggleFav = async (id, btn) => {
+  try {
+    const d = await api('/api/favourites/toggle', { method: 'POST', body: JSON.stringify({ teacher_id: id }) });
+    document.querySelectorAll(`[data-fav="${id}"]`).forEach(b => { b.textContent = d.fav ? '★' : '☆'; b.classList.toggle('on', !!d.fav); });
+    (window.allTeachers || []).forEach(t => { if (t.id === id) t.fav = d.fav; });
+    (window.lastSuggestions || []).forEach(t => { if (t.id === id) t.fav = d.fav; });
+  } catch (e) { alert(e.message); }
+};
+/* Live countdown chips on request cards, refreshed every 30 seconds. */
+function cdText(startMs, endMs) {
+  const now = Date.now();
+  const fmt = ms => { const m = Math.max(0, Math.round(ms / 60000)); if (m < 60) return m + ' min'; const h = Math.floor(m / 60); if (h < 24) return h + 'h ' + (m % 60) + 'm'; return Math.floor(h / 24) + 'd ' + (h % 24) + 'h'; };
+  if (now < startMs - 10 * 60000) return '⏳ ' + L({ en: 'Starts in ' + fmt(startMs - now), bn: 'শুরু হতে বাকি ' + fmt(startMs - now) });
+  if (now < startMs) return '🟢 ' + L({ en: 'Join open — class starts in ' + fmt(startMs - now), bn: 'যোগ দেওয়া যাচ্ছে — ক্লাস শুরু হতে বাকি ' + fmt(startMs - now) });
+  if (now <= endMs) return '🎥 ' + L({ en: 'Class time — ends in ' + fmt(endMs - now), bn: 'ক্লাস চলছে — শেষ হতে বাকি ' + fmt(endMs - now) });
+  return '⏰ ' + L({ en: 'Class time over', bn: 'ক্লাসের সময় শেষ' });
+}
+function refreshCountdowns() {
+  document.querySelectorAll('[data-cd-start]').forEach(el => {
+    el.textContent = cdText(Number(el.dataset.cdStart), Number(el.dataset.cdEnd));
+  });
+}
+setInterval(refreshCountdowns, 30000);
+/* Add-to-calendar: Google Calendar link + downloadable .ics file. */
+function calHtml(r) {
+  if (!r.class_start) return '';
+  const start = new Date(r.class_start); if (isNaN(start)) return '';
+  const end = new Date(start.getTime() + (Number(r.hours) || 0.5) * 3600000);
+  const z = d => d.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+  const title = encodeURIComponent('microedu class: ' + r.subject + ' — ' + r.topic);
+  const details = encodeURIComponent('Your microedu class (GID ' + r.gid + '). Join from your microedu dashboard when the class opens.');
+  const g = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${z(start)}/${z(end)}&details=${details}`;
+  return `<span class="cal-links">📅 <a href="${g}" target="_blank" rel="noopener">${esc(L({ en: 'Google Calendar', bn: 'Google Calendar' }))}</a> · <a href="#" onclick="downloadIcs('${esc(r.gid)}');return false;">${esc(L({ en: 'Download .ics', bn: '.ics ডাউনলোড' }))}</a></span>`;
+}
+window.downloadIcs = gid => {
+  const r = ((lastMineData && (lastMineData.asStudent || []).concat(lastMineData.asTeacher || [])) || []).find(x => x.gid === gid);
+  if (!r || !r.class_start) return;
+  const start = new Date(r.class_start), end = new Date(start.getTime() + (Number(r.hours) || 0.5) * 3600000);
+  const z = d => d.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//microedu//class//EN', 'BEGIN:VEVENT', 'UID:' + r.gid + '@microedu', 'DTSTAMP:' + z(new Date()), 'DTSTART:' + z(start), 'DTEND:' + z(end), 'SUMMARY:microedu class: ' + r.subject + ' — ' + r.topic, 'DESCRIPTION:Join from your microedu dashboard (GID ' + r.gid + ').', 'BEGIN:VALARM', 'TRIGGER:-PT15M', 'ACTION:DISPLAY', 'DESCRIPTION:Your microedu class starts in 15 minutes', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+  a.download = 'microedu-class-' + r.gid + '.ics';
+  document.body.appendChild(a); a.click(); a.remove();
+};
+/* Book again: one-tap rebook of a finished class with the same teacher. */
+function rebookBox(r) {
+  const def = new Date(Date.now() + 24 * 3600000);
+  const local = new Date(def.getTime() - def.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  return `<div class="rebook-box hidden" id="rebook-${esc(r.gid)}"><p><b>${esc(L({ en: 'Book this class again', bn: 'এই ক্লাসটি আবার বুক করুন' }))}</b> <span class="muted">${esc(L({ en: 'Same teacher, same topic — just pick a new time.', bn: 'একই শিক্ষক, একই টপিক — শুধু নতুন সময় বেছে নিন।' }))}</span></p><p style="display:flex;gap:8px;flex-wrap:wrap"><input type="datetime-local" id="rebook-time-${esc(r.gid)}" value="${local}" style="flex:1;min-width:190px"><select id="rebook-hours-${esc(r.gid)}"><option value="0.5">30 min</option><option value="1">1 hr</option><option value="1.5">1.5 hr</option><option value="2">2 hr</option></select><button class="btn btn-primary btn-sm" type="button" onclick="submitRebook('${esc(r.gid)}')">${esc(L({ en: 'Send request', bn: 'রিকোয়েস্ট পাঠান' }))}</button></p></div>`;
+}
+window.toggleRebook = gid => { const b = $('rebook-' + gid); if (b) b.classList.toggle('hidden'); };
+window.submitRebook = async gid => {
+  const r = ((lastMineData && lastMineData.asStudent) || []).find(x => x.gid === gid);
+  if (!r) return;
+  const t = ($('rebook-time-' + gid) || {}).value;
+  const hours = Number(($('rebook-hours-' + gid) || {}).value) || 0.5;
+  if (!t) return alert(L({ en: 'Please pick a class time.', bn: 'ক্লাসের সময় বেছে নিন।' }));
+  cardBusy(gid);
+  try {
+    await api('/api/requests', { method: 'POST', body: JSON.stringify({ teacher_id: r.teacher_id, level: r.level, subject: r.subject, chapter: r.chapter, topic: r.topic, hours, available_time: r.available_time || '', class_start: new Date(t).toISOString() }) });
+    alert(L({ en: 'Request sent — your teacher will accept it in their dashboard.', bn: 'রিকোয়েস্ট পাঠানো হয়েছে — শিক্ষক ড্যাশবোর্ডে রাজি হবেন।' }));
+    loadMine();
+  } catch (e) { cardBusy(gid, false); alert(e.message); }
+};
+function skeletonHtml(n = 3) {
+  return Array.from({ length: n }, () => '<div class="skel-card"><div class="skel skel-line w60"></div><div class="skel skel-line"></div><div class="skel skel-line w40"></div></div>').join('');
+}
+
 function renderTeacherCard(t, suggested = false, requestable = true) {
   teacherPricing[t.id] = { pricing: (t.cv && t.cv.pricing_type) || 'hourly', rate: (t.cv && t.cv.rate_bdt_per_hour) || 500, acceptsTime: !!(t.cv && Number(t.cv.accepts_time_exchange || 0)) };
   const subjects = (t.cv && t.cv.subjects ? t.cv.subjects : '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 4);
@@ -465,13 +570,15 @@ function renderTeacherCard(t, suggested = false, requestable = true) {
   const statsLine = !done
     ? `<p class="t-meta">🌱 ${esc(L({ en: 'New teacher — no completed class yet', bn: 'নতুন শিক্ষক — এখনো কোনো ক্লাস শেষ হয়নি' }))}</p>`
     : `<p class="t-meta">${t.rating_avg ? `⭐ ${t.rating_avg} (${t.rating_count} rating${t.rating_count > 1 ? 's' : ''}) · ` : ''}${esc(L({ en: done + ' class' + (done > 1 ? 'es' : '') + ' done', bn: done + 'টি ক্লাস শেষ' }))}</p>`;
+  const av = availInfo(t.cv);
   return `<div class="t-card${suggested ? ' suggested' : ''}">
-    <div class="t-head">${avatarHtml(t)}<div><h3>${esc(displayName(t))}</h3><small>${esc(t.cv?.profession || '')}${t.cv?.university ? ' · ' + esc(t.cv.university) : ''}</small></div></div>
+    <div class="t-head">${avatarHtml(t)}<div><h3>${esc(displayName(t))}</h3><small>${esc(t.cv?.profession || '')}${t.cv?.university ? ' · ' + esc(t.cv.university) : ''}</small></div>${requestable ? favBtnHtml(t) : ''}</div>
     <p class="t-meta">${esc(t.cv?.education || '')} · ${esc(t.cv?.experience || '')}${t.cv?.speciality ? '<br>Speciality: ' + esc(t.cv.speciality) : ''}</p>
     ${matchNote}
     ${statsLine}
-    <div class="chips">${subjects.map(s => `<span class="chip">${esc(s)}</span>`).join('')}${teacherPricing[t.id].acceptsTime ? '<span class="chip time-ex">⏳ Accepts time exchange</span>' : ''}</div>
-    ${t.cv?.available_time || t.cv?.expertise_time ? `<p class="t-meta">🕒 ${esc(t.cv.expertise_time || t.cv.available_time)}</p>` : ''}
+    ${trustLine(t)}
+    <div class="chips">${subjects.map(s => `<span class="chip">${esc(s)}</span>`).join('')}${teacherPricing[t.id].acceptsTime ? '<span class="chip time-ex">⏳ Accepts time exchange</span>' : ''}${av && av.today ? `<span class="chip avail-today">🟢 ${esc(L({ en: 'Available today', bn: 'আজ পাওয়া যাবে' }))}</span>` : ''}</div>
+    ${av ? `<p class="t-meta">🕒 ${esc(av.text)}${t.cv?.expertise_time ? ' · ' + esc(t.cv.expertise_time) : ''}</p>` : (t.cv?.available_time || t.cv?.expertise_time ? `<p class="t-meta">🕒 ${esc(t.cv.expertise_time || t.cv.available_time)}</p>` : '')}
     <div class="t-foot">${priceChip(t.cv)}${requestable ? `<button class="btn btn-primary btn-sm" onclick="requestTeacher(${t.id})">Request</button>` : ''}</div>
   </div>`;
 }
@@ -578,16 +685,33 @@ function initHelpParams() {
     }
   }
 }
+function renderSuggestions() {
+  let list = (window.lastSuggestions || []).slice();
+  const rateOf = t => (t.cv && t.cv.pricing_type === 'free') ? 0 : (Number(t.cv && t.cv.rate_bdt_per_hour) || 500);
+  if (($('fltFree') || {}).checked) list = list.filter(t => t.cv && t.cv.pricing_type === 'free');
+  if (($('fltTime') || {}).checked) list = list.filter(t => t.cv && Number(t.cv.accepts_time_exchange || 0));
+  if (($('fltToday') || {}).checked) list = list.filter(t => { const a = availInfo(t.cv); return a && a.today; });
+  if (($('fltFav') || {}).checked) list = list.filter(t => t.fav);
+  const sort = ($('suggestSort') || {}).value || 'match';
+  if (sort === 'rate') list.sort((a, b) => rateOf(a) - rateOf(b));
+  else if (sort === 'rating') list.sort((a, b) => (Number(b.rating_avg) || 0) - (Number(a.rating_avg) || 0));
+  else if (sort === 'classes') list.sort((a, b) => (Number(b.completed) || 0) - (Number(a.completed) || 0));
+  suggestedIds = list.map(t => t.id);
+  $('suggestList').innerHTML = list.length ? list.map(t => renderTeacherCard(t, true)).join('') : `<p class="muted">${esc(L({ en: 'No teacher matches these filters — try removing one.', bn: 'এই ফিল্টারে কোনো শিক্ষক মিলছে না — একটি ফিল্টার সরিয়ে দেখুন।' }))}</p>`;
+  $('suggestActions').classList.toggle('hidden', !list.length);
+}
+['suggestSort', 'fltFree', 'fltTime', 'fltToday', 'fltFav'].forEach(id => on(id, 'onchange', renderSuggestions));
 on('suggestBtn', 'onclick', async () => {
   const btn = $('suggestBtn'); const old = btn.textContent;
   btn.disabled = true; btn.textContent = '⏳ Finding your teachers…';
   try {
     const qs = new URLSearchParams({ level: $('qLevel').value, subject: $('qSubject').value, chapter: $('qChapter').value, topic: $('qTopic').value });
     const d = await api('/api/suggest?' + qs.toString());
-    suggestedIds = d.teachers.map(t => t.id);
+    window.lastSuggestions = d.teachers;
     $('suggestTitle').classList.remove('hidden');
-    $('suggestList').innerHTML = d.teachers.length ? d.teachers.map(t => renderTeacherCard(t, true)).join('') : '<p class="muted">No teachers yet.</p>';
-    $('suggestActions').classList.toggle('hidden', !d.teachers.length);
+    const tools = $('suggestTools'); if (tools) tools.classList.toggle('hidden', !d.teachers.length);
+    if (!d.teachers.length) { $('suggestList').innerHTML = '<p class="muted">No teachers yet.</p>'; $('suggestActions').classList.add('hidden'); }
+    else renderSuggestions();
     $('suggestList').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   } catch (e) { msg($('reqMsg'), e.message, false); }
   finally { btn.disabled = false; btn.textContent = old; }
@@ -964,7 +1088,44 @@ function groupedHtml(list, groupOf, titles, renderFn, emptyHtml) {
 }
 async function loadMine() {
   if (!token) return;
+  if (!lastMineData) { setHtml('myRequests', skeletonHtml(2)); setHtml('teacherReqs', skeletonHtml(2)); }
   try { const d = await api('/api/my-requests'); renderMine(d); } catch (e) { /* not signed in */ }
+}
+/* New-member checklist: three small steps to a complete start. Hides
+   itself when everything is done, and can be dismissed. */
+function renderChecklist(d) {
+  const el = $('checklistCard'); if (!el || !me) return;
+  let dismissed = false;
+  try { dismissed = !!localStorage.getItem('microedu_checklist_dismissed'); } catch (e) { /* ignore */ }
+  const hasPhoto = !!(me.photo_data);
+  const hasClass = ((d && d.asStudent) || []).length > 0;
+  const isTeacher = !!(window.myCv && Number(window.myCv.teacher_ready || 0));
+  const hasAvail = !!(window.myCv && window.myCv.avail_days);
+  const steps = [
+    { done: hasPhoto, text: L({ en: 'Add your profile picture', bn: 'প্রোফাইল ছবি যোগ করুন' }), act: `<button class="btn btn-ghost btn-sm" type="button" onclick="document.getElementById('profileCard')?.scrollIntoView({behavior:'smooth'})">${esc(L({ en: 'Add photo', bn: 'ছবি যোগ করুন' }))}</button>` },
+    { done: hasClass, text: L({ en: 'Book your first class', bn: 'প্রথম ক্লাস বুক করুন' }), act: `<a class="btn btn-ghost btn-sm" href="help">${esc(L({ en: 'Find a teacher', bn: 'শিক্ষক খুঁজুন' }))}</a>` },
+    { done: isTeacher && hasAvail, text: isTeacher ? L({ en: 'Set the days you can teach', bn: 'কোন কোন দিন পড়াতে পারবেন ঠিক করুন' }) : L({ en: 'Want to teach? Complete your teacher profile', bn: 'পড়াতে চান? শিক্ষক প্রোফাইল সম্পূর্ণ করুন' }), act: `<button class="btn btn-ghost btn-sm" type="button" onclick="editTeacherProfile()">${esc(L({ en: 'Teacher profile', bn: 'শিক্ষক প্রোফাইল' }))}</button>` },
+  ];
+  const allDone = steps.every(s => s.done);
+  if (dismissed || allDone) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  el.innerHTML = `<h3>🚀 ${esc(L({ en: 'Get started on microedu', bn: 'microedu-তে শুরু করুন' }))}</h3><ul class="checklist">${steps.map(s => `<li class="${s.done ? 'done' : ''}"><span>${s.done ? '✅' : '⬜'} ${esc(s.text)}</span>${s.done ? '' : s.act}</li>`).join('')}</ul><p><button class="btn btn-ghost btn-sm" type="button" onclick="dismissChecklist()">${esc(L({ en: 'Hide this', bn: 'এটি লুকান' }))}</button></p>`;
+}
+window.dismissChecklist = () => { try { localStorage.setItem('microedu_checklist_dismissed', '1'); } catch (e) { /* ignore */ } const el = $('checklistCard'); if (el) el.classList.add('hidden'); };
+/* My learning: a small record of progress, computed from the member's
+   own finished classes. */
+function renderLearning(d) {
+  const el = $('learningCard'); if (!el) return;
+  const done = ((d && d.asStudent) || []).filter(r => r.status === 'Done');
+  if (!done.length) { el.classList.add('hidden'); return; }
+  const hours = done.reduce((s, r) => s + (Number(r.hours) || 0), 0);
+  const topics = [...new Set(done.map(r => r.subject + ' — ' + r.topic))];
+  const teachers = new Set(done.map(r => r.teacher_id)).size;
+  const weeks = new Set(done.map(r => { const t = Date.parse(r.class_start || r.created_at || ''); if (isNaN(t)) return null; const dt = new Date(t); dt.setHours(0, 0, 0, 0); dt.setDate(dt.getDate() - ((dt.getDay() + 1) % 7)); return dt.getTime(); }).filter(x => x !== null));
+  let streak = 0; const cur = new Date(); cur.setHours(0, 0, 0, 0); cur.setDate(cur.getDate() - ((cur.getDay() + 1) % 7));
+  while (weeks.has(cur.getTime())) { streak++; cur.setDate(cur.getDate() - 7); }
+  el.classList.remove('hidden');
+  el.innerHTML = `<h3>📚 ${esc(L({ en: 'My learning', bn: 'আমার শেখা' }))}</h3><div class="learn-grid"><div class="learn-stat"><b>${done.length}</b><span>${esc(L({ en: 'classes done', bn: 'ক্লাস শেষ' }))}</span></div><div class="learn-stat"><b>${Math.round(hours * 10) / 10}h</b><span>${esc(L({ en: 'learning time', bn: 'শেখার সময়' }))}</span></div><div class="learn-stat"><b>${teachers}</b><span>${esc(L({ en: 'teachers', bn: 'শিক্ষক' }))}</span></div><div class="learn-stat"><b>${streak} 🔥</b><span>${esc(L({ en: 'week streak', bn: 'সপ্তাহের ধারা' }))}</span></div></div><p class="muted">${esc(L({ en: 'Topics learned: ', bn: 'শেখা টপিক: ' }))}${topics.slice(0, 6).map(esc).join(' · ')}${topics.length > 6 ? ' …' : ''}</p>`;
 }
 /* Renders the request lists from data already in hand — split out so a
    language switch can redraw instantly without waiting for a refetch. */
@@ -1006,14 +1167,15 @@ function renderMine(d) {
              the sender number comes pre-filled from the member's own
              profile and can still be edited (1.4). */
           const senderVal = (me && (me.mobile || me.phone)) || '';
-          payBox = `<div class="pay-box"><p>💳 <b>${esc(L({ en: 'Pay BDT ' + r.amount_bdt + ' by bKash', bn: 'bKash-এ ' + r.amount_bdt + ' টাকা পাঠান' }))}</b> <button type="button" class="btn btn-ghost btn-sm" onclick="copyText('${r.amount_bdt}', this)">📋 ${esc(L({ en: 'Copy amount', bn: 'টাকার অংক কপি করুন' }))}</button><br>${esc(L({ en: 'To microedu: ', bn: 'microedu-র নম্বরে: ' }))}<b>01729-071571</b> <button type="button" class="btn btn-ghost btn-sm" onclick="copyText('01729-071571', this)">📋 ${esc(L({ en: 'Copy number', bn: 'নম্বর কপি করুন' }))}</button><br>${esc(L({ en: 'Then enter your transaction ID:', bn: 'তারপর আপনার লেনদেনের আইডি (TrxID) লিখুন:' }))}</p>${r.rejected ? '<p><span class="escrow refunded">❌ microedu could not verify the last TrxID — please check it and submit again.</span></p>' : ''}<p style="display:flex;gap:8px;flex-wrap:wrap"><input id="trx-${r.gid}" placeholder="bKash TrxID" style="flex:1;min-width:150px"><input id="snd-${r.gid}" data-sender-input placeholder="${esc(L({ en: 'Your bKash number', bn: 'আপনার bKash নম্বর' }))}" value="${esc(senderVal)}" style="flex:1;min-width:140px"><button class="btn btn-primary btn-sm" onclick="submitTrx('${r.gid}')">Submit TrxID</button></p></div>`;
+          const guide = `<ol class="bkash-steps"><li>${esc(L({ en: 'Open bKash → Send Money', bn: 'bKash খুলুন → Send Money' }))}</li><li>${esc(L({ en: 'Send the exact amount to the microedu number above', bn: 'উপরের microedu নম্বরে ঠিক এই অংক পাঠান' }))}</li><li>${esc(L({ en: 'Copy the TrxID from the success screen and paste it below', bn: 'সফল স্ক্রিন থেকে TrxID কপি করে নিচে বসান' }))}</li></ol><p class="muted">⏱️ ${esc(L({ en: 'microedu usually verifies within 2 hours (9am–10pm). Your class opens only after verification.', bn: 'microedu সাধারণত ২ ঘণ্টার মধ্যে যাচাই করে (সকাল ৯টা–রাত ১০টা)। যাচাইয়ের পরই ক্লাস খুলবে।' }))}</p>`;
+          payBox = `<div class="pay-box"><p>💳 <b>${esc(L({ en: 'Pay BDT ' + r.amount_bdt + ' by bKash', bn: 'bKash-এ ' + r.amount_bdt + ' টাকা পাঠান' }))}</b> <button type="button" class="btn btn-ghost btn-sm" onclick="copyText('${r.amount_bdt}', this)">📋 ${esc(L({ en: 'Copy amount', bn: 'টাকার অংক কপি করুন' }))}</button><br>${esc(L({ en: 'To microedu: ', bn: 'microedu-র নম্বরে: ' }))}<b>01729-071571</b> <button type="button" class="btn btn-ghost btn-sm" onclick="copyText('01729-071571', this)">📋 ${esc(L({ en: 'Copy number', bn: 'নম্বর কপি করুন' }))}</button></p>${guide}${r.rejected ? '<p><span class="escrow refunded">❌ microedu could not verify the last TrxID — please check it and submit again.</span></p>' : ''}<p style="display:flex;gap:8px;flex-wrap:wrap"><input id="trx-${r.gid}" placeholder="bKash TrxID" style="flex:1;min-width:150px" oninput="trxCheck('${r.gid}')"><input id="snd-${r.gid}" data-sender-input placeholder="${esc(L({ en: 'Your bKash number', bn: 'আপনার bKash নম্বর' }))}" value="${esc(senderVal)}" style="flex:1;min-width:140px"><button class="btn btn-primary btn-sm" onclick="submitTrx('${r.gid}')">Submit TrxID</button></p><p class="trx-hint" id="trx-hint-${r.gid}"></p></div>`;
         }
       }
       /* Only the student moves the class forward (Start, then Mark Done —
          Done is what releases the held payment to the teacher). */
       if (mine === 'student' && r.status === 'Confirm' && (!isMoney || Number(r.verified))) btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Ongoing')">▶️ ${L({ en: 'Start class', bn: 'ক্লাস শুরু করুন' })}</button>`);
       if (mine === 'student' && (r.status === 'Ongoing' || (r.status === 'Confirm' && sessionEnded(r)))) btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Done')">✔️ ${L({ en: 'Mark Done', bn: 'শেষ হয়েছে' })}</button>`);
-      if (['Confirm', 'Ongoing'].includes(r.status) && (!isMoney || Number(r.verified) || r.status === 'Ongoing')) btns.push(`<button class="btn btn-orange btn-sm" onclick="joinClass('${r.gid}')">🎥 ${L({ en: 'Join Class', bn: 'ক্লাসে যোগ দিন' })}</button>`);
+      if (['Confirm', 'Ongoing'].includes(r.status) && (!isMoney || Number(r.verified) || r.status === 'Ongoing')) btns.push(`<button class="btn btn-orange btn-sm" onclick="joinClass('${r.gid}')">🎥 ${L({ en: 'Join Class', bn: 'ক্লাসে যোগ দিন' })}</button><a class="btn btn-ghost btn-sm" href="devicetest">📷 ${L({ en: 'Test camera & mic', bn: 'ক্যামেরা ও মাইক পরীক্ষা' })}</a>`);
       if (['Confirm', 'Ongoing'].includes(r.status) && r.extension_status !== 'Requested') btns.push(`<button class="btn btn-ghost btn-sm" onclick="extendReq('${r.gid}')">⏱️ ${L({ en: 'Request +30 min', bn: '+৩০ মিনিট চান' })}</button>`);
       if (mine === 'student' && r.escrow_status === 'Held' && r.status !== 'Done') btns.push(`<button class="btn btn-ghost btn-sm" onclick="toggleRefund('${r.gid}')">${isMoney ? L({ en: 'Problem? Refund with reason', bn: 'সমস্যা? কারণসহ ফেরত চান' }) : L({ en: 'Class problem? Cancel with reason', bn: 'ক্লাসে সমস্যা? কারণসহ বাতিল করুন' })}</button>`);
       const refundBox = (mine === 'student' && r.escrow_status === 'Held' && r.status !== 'Done')
@@ -1025,6 +1187,7 @@ function renderMine(d) {
          (the record stays with microedu for wallet/rating history). */
       if (mine === 'student' && r.status === 'Pending' && !(r.trxid && !Number(r.verified) && !Number(r.rejected))) btns.push(`<button class="btn btn-ghost btn-sm" onclick="cancelReq('${r.gid}')">✖ ${L({ en: 'Cancel request', bn: 'রিকোয়েস্ট বাতিল করুন' })}</button>`);
       if (['Done', 'Cancelled'].includes(r.status)) btns.push(`<button class="btn btn-ghost btn-sm" onclick="hideReq('${r.gid}')">🗑 ${L({ en: 'Remove from my dashboard', bn: 'আমার ড্যাশবোর্ড থেকে সরান' })}</button>`);
+      if (mine === 'student' && ['Done', 'Cancelled'].includes(r.status)) btns.push(`<button class="btn btn-primary btn-sm" onclick="toggleRebook('${r.gid}')">🔁 ${L({ en: 'Book again', bn: 'আবার বুক করুন' })}</button>`);
       /* One-tap rating after Done (2.2): stars right on the request card
          — tap a rating, one optional line, submit once. A rating already
          given shows instead, and can be changed by tapping again below. */
@@ -1040,11 +1203,13 @@ function renderMine(d) {
       const details = [r.level, r.chapter].filter(Boolean).map(x => esc(x)).join(' · ');
       const sent = r.created_at ? `<br>🕐 Sent: ${esc(fmtWhen(r.created_at))}` : '';
       const when = (r.class_start ? `<br>🗓️ Class: ${esc(new Date(r.class_start).toLocaleString())} · <b>${esc(timeUntil(r.class_start))}</b>` : '') + (r.available_time ? `<br>🕒 Available: ${esc(r.available_time)}` : '');
+      const cdChip = r.class_start && ['Pending', 'Confirm', 'Ongoing'].includes(r.status) ? `<br><span class="cd-chip" data-cd-start="${Date.parse(r.class_start)}" data-cd-end="${Date.parse(r.class_start) + (Number(r.hours) || 0.5) * 3600000 + (Number(r.extension_minutes) || 0) * 60000}">${esc(cdText(Date.parse(r.class_start), Date.parse(r.class_start) + (Number(r.hours) || 0.5) * 3600000 + (Number(r.extension_minutes) || 0) * 60000))}</span>` : '';
+      const calLine = ['Confirm', 'Ongoing'].includes(r.status) ? calHtml(r) : '';
       const ext = r.extension_status === 'Requested' ? '<p class="muted">⏳ Extension requested — waiting for microedu</p>' : r.extension_status === 'Approved' ? `<p class="muted">✅ Extra ${r.extension_minutes} min approved by microedu</p>` : '';
       const grp = mine === 'teacher' ? teacherGroup(r) : studentGroup(r);
       const liveNow = (r.status === 'Ongoing' || r.status === 'Confirm') && r.class_start && !sessionEnded(r) && Date.now() >= Date.parse(r.class_start) - 10 * 60000;
       const cardCls = r.status === 'Cancelled' ? 'st-cancel' : r.status === 'Done' ? 'st-done' : grp === 0 ? 'st-action' : liveNow ? 'st-live' : 'st-wait';
-      return `<div class="req-card ${cardCls}" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}</p>${workflowHtml(r, mine)}${respLine}${holdLine}<p>${escrowLine(r)}</p>${resolveLine}${ext}${payBox}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}${refundBox}</div>`;
+      return `<div class="req-card ${cardCls}" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}${cdChip}${calLine ? '<br>' + calLine : ''}</p>${workflowHtml(r, mine)}${respLine}${holdLine}<p>${escrowLine(r)}</p>${resolveLine}${ext}${payBox}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}${refundBox}${mine === 'student' && ['Done', 'Cancelled'].includes(r.status) ? rebookBox(r) : ''}</div>`;
     };
     const studentEmpty = `<div class="empty-cta"><p>🎓 <b>${L({ en: 'No classes yet.', bn: 'এখনো কোনো ক্লাস নেই।' })}</b> ${L({ en: 'Tell us what you need help with — microedu will suggest the right teacher for you.', bn: 'কীসে সাহায্য দরকার বলুন — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করবে।' })}</p><p><a class="btn btn-primary" href="help">${L({ en: 'Find a teacher →', bn: 'শিক্ষক খুঁজুন →' })}</a></p></div>`;
     const teacherEmpty = `<div class="empty-cta"><p>📩 <b>${L({ en: 'No requests yet.', bn: 'এখনো কোনো রিকোয়েস্ট নেই।' })}</b> ${L({ en: 'Students find you through I Need Help — complete subjects and level help you appear in their suggestions.', bn: 'ছাত্ররা I Need Help দিয়ে আপনাকে খুঁজে পান — বিষয় ও লেভেল সম্পূর্ণ থাকলে সাজেশনে আসবেন।' })}</p><p><button class="btn btn-primary" type="button" onclick="editTeacherProfile()">${L({ en: 'Check my teacher profile', bn: 'আমার শিক্ষক প্রোফাইল দেখুন' })}</button></p></div>`;
@@ -1064,6 +1229,8 @@ function renderMine(d) {
     applyDashView();
     renderFlow(d);
     renderBanner(d);
+    renderChecklist(d);
+    renderLearning(d);
     updateToggleBadges(d);
     prefillSenderInputs();
     loadMyRating();
@@ -1161,10 +1328,19 @@ function cardBusy(gid, on = true) {
   if (!on && note) note.remove();
 }
 /* bKash advance payment: student submits the TrxID; microedu verifies. */
+window.trxCheck = gid => {
+  const v = (($('trx-' + gid) || {}).value || '').trim();
+  const hint = $('trx-hint-' + gid); if (!hint) return;
+  if (!v) { hint.textContent = ''; return; }
+  const ok = /^[A-Za-z0-9]{8,12}$/.test(v);
+  hint.textContent = ok ? '✅ ' + L({ en: 'TrxID format looks right.', bn: 'TrxID-এর ধরন ঠিক মনে হচ্ছে।' }) : '⚠️ ' + L({ en: 'A bKash TrxID is usually 10 letters/numbers, like 9HX3K7P2QW — please check.', bn: 'bKash TrxID সাধারণত ১০টি অক্ষর/সংখ্যা হয়, যেমন 9HX3K7P2QW — মিলিয়ে দেখুন।' });
+  hint.className = 'trx-hint ' + (ok ? 'ok' : 'warn');
+};
 window.submitTrx = async gid => {
   const trx = (($('trx-' + gid) || {}).value || '').trim();
   const snd = (($('snd-' + gid) || {}).value || '').trim();
   if (!trx) return alert('Please enter the bKash transaction ID (TrxID) first.');
+  if (!/^[A-Za-z0-9]{8,12}$/.test(trx) && !confirm(L({ en: 'This TrxID does not look like a usual bKash TrxID (10 letters/numbers). Submit anyway?', bn: 'এই TrxIDটি সাধারণ bKash TrxID-এর মতো লাগছে না (১০টি অক্ষর/সংখ্যা)। তবু জমা দেবেন?' }))) return;
   cardBusy(gid);
   try { await api('/api/payments/submit', { method: 'POST', body: JSON.stringify({ gid, trxid: trx, sender: snd }) }); alert('TrxID submitted — microedu will verify your payment.'); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); }
 };
@@ -1187,7 +1363,21 @@ async function loadVerify() {
     const d = await api('/api/payments/to-verify');
     const el = $('verifyList'); if (!el) return;
     adminCounts.verify = d.payments.length; updateAdminSummary();
-    el.innerHTML = d.payments.length ? d.payments.map(p => `<div class="req-card" id="req-${esc(p.gid)}"><p><b>GID: ${esc(p.gid)}</b> · ${esc(p.subject)} — ${esc(p.topic)}<br>Student: <b>${esc(p.student_name || '')}</b> → Teacher: <b>${esc(p.teacher_name || '')}</b><br>💳 <b>BDT ${p.amount_bdt}</b> · TrxID: <b>${esc(p.trxid)}</b>${p.sender ? ' · From: ' + esc(p.sender) : ''}</p><p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="verifyPay('${p.gid}',true)">✅ Verify — hold the money</button><button class="btn btn-ghost btn-sm" onclick="verifyPay('${p.gid}',false)">Reject</button></p></div>`).join('') : '<p class="muted">No bKash payments waiting for verification.</p>';
+    const waitTxt = p => {
+      if (!p.payment_at) return '';
+      const m = Math.max(0, Math.round((Date.now() - Date.parse(String(p.payment_at).replace(' ', 'T') + 'Z')) / 60000));
+      const t = m < 60 ? m + ' min' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
+      return ` · ⏱️ waiting <b>${t}</b>`;
+    };
+    const trxOk = p => /^[A-Za-z0-9]{8,12}$/.test(String(p.trxid || ''));
+    const senderMatch = p => {
+      const snd = String(p.sender || '').replace(/\D/g, '');
+      const ph = String(p.student_mobile || p.student_phone || '').replace(/\D/g, '');
+      if (!snd || !ph) return '';
+      const match = snd.slice(-6) === ph.slice(-6);
+      return match ? ' <span class="match-yes">✓ sender matches student’s number</span>' : ' <span class="match-no">⚠ sender differs from student’s number</span>';
+    };
+    el.innerHTML = d.payments.length ? d.payments.map(p => `<div class="req-card" id="req-${esc(p.gid)}"><p><b>GID: ${esc(p.gid)}</b> · ${esc(p.subject)} — ${esc(p.topic)}<br>Student: <b>${esc(p.student_name || '')}</b> → Teacher: <b>${esc(p.teacher_name || '')}</b><br>💳 <b>BDT ${p.amount_bdt}</b> · TrxID: <b class="${trxOk(p) ? 'trx-good' : 'trx-bad'}">${esc(p.trxid)}</b>${trxOk(p) ? '' : ' ⚠ unusual format'}${p.sender ? ' · From: ' + esc(p.sender) : ''}${senderMatch(p)}${waitTxt(p)}</p><p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="verifyPay('${p.gid}',true)">✅ Verify — hold the money</button><button class="btn btn-ghost btn-sm" onclick="verifyPay('${p.gid}',false)">Reject</button></p></div>`).join('') : '<p class="muted">No bKash payments waiting for verification.</p>';
   } catch (e) { /* not admin */ }
 }
 window.verifyPay = async (gid, ok) => {
@@ -1337,7 +1527,92 @@ async function updateHeaderUser() {
     refreshBellBadge();
   } catch (e) { /* stale token: leave the default bar */ }
 }
-function loadAll() { loadTeachers(); loadPeople(); loadStats(); loadMine(); restoreSession(); updateHeaderUser(); loadBranches(); restoreHelpDraft(); initHelpParams(); addPasswordToggles(); initClassroom(); }
+/* Device test page: camera preview, live mic level, speaker beep.
+   Runs entirely in the browser — nothing is recorded or uploaded. */
+function initDeviceTest() {
+  const main = $('deviceTestMain'); if (!main) return;
+  const camBtn = $('dtCamBtn'), spkBtn = $('dtSpkBtn');
+  if (spkBtn) spkBtn.onclick = () => {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = 660; o.connect(g); g.connect(ctx.destination);
+      g.gain.setValueAtTime(0.15, ctx.currentTime);
+      o.start(); o.stop(ctx.currentTime + 0.4);
+    } catch (e) { /* audio unavailable */ }
+  };
+  if (!camBtn) return;
+  camBtn.onclick = async () => {
+    camBtn.disabled = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      const v = $('dtVideo');
+      v.srcObject = stream; v.classList.remove('hidden');
+      $('dtCamState').textContent = L({ en: '✅ Camera works — you should see yourself above.', bn: '✅ ক্যামেরা চলছে — উপরে নিজেকে দেখতে পাবেন।' });
+      $('dtMicState').textContent = L({ en: 'Now speak — the bar should move with your voice.', bn: 'এবার কথা বলুন — আপনার গলার সাথে বারটি নড়বে।' });
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(stream);
+      const an = ctx.createAnalyser(); an.fftSize = 256; src.connect(an);
+      const data = new Uint8Array(an.frequencyBinCount);
+      const fill = $('dtMicFill');
+      const tick = () => {
+        an.getByteFrequencyData(data);
+        const avg = data.reduce((s, x) => s + x, 0) / data.length;
+        if (fill) fill.style.width = Math.min(100, Math.round(avg * 1.6)) + '%';
+        requestAnimationFrame(tick);
+      };
+      tick();
+      window.addEventListener('pagehide', () => stream.getTracks().forEach(t => t.stop()), { once: true });
+    } catch (e) {
+      $('dtCamState').textContent = L({ en: '❌ Camera/mic could not start: ', bn: '❌ ক্যামেরা/মাইক চালু হয়নি: ' }) + (e && e.name ? e.name : 'error');
+      const h = $('dtHelp'); if (h) h.classList.remove('hidden');
+      camBtn.disabled = false;
+    }
+  };
+}
+/* Home "Today" strip: signed-in members see their next class and
+   anything waiting on them, without opening the dashboard. */
+async function loadToday() {
+  const el = $('todayStrip'); if (!el || !token) return;
+  try {
+    const d = await api('/api/my-requests');
+    const all = (d.asStudent || []).concat(d.asTeacher || []);
+    const now = Date.now();
+    const upcoming = all.filter(r => ['Confirm', 'Ongoing'].includes(r.status) && r.class_start && Date.parse(r.class_start) + (Number(r.hours) || 0.5) * 3600000 > now)
+      .sort((a, b) => Date.parse(a.class_start) - Date.parse(b.class_start));
+    const next = upcoming[0];
+    const waitingTeacher = (d.asTeacher || []).filter(r => r.status === 'Pending' && (r.teacher_response || 'Waiting') === 'Waiting' && !(r.on_hold_until && new Date(r.on_hold_until) > new Date())).length;
+    const waitingPay = (d.asStudent || []).filter(r => r.status === 'Pending' && r.teacher_response === 'Accepted' && Number(r.amount_bdt) > 0 && !Number(r.verified)).length;
+    const unresolved = d.unresolved_gid ? 1 : 0;
+    const actions = waitingTeacher + waitingPay + unresolved;
+    if (!next && !actions) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    const joinable = next && now >= Date.parse(next.class_start) - 10 * 60000;
+    el.innerHTML = `<div class="today-in"><span class="today-label">📅 ${esc(L({ en: 'Today on microedu', bn: 'আজ microedu-তে' }))}</span>${next ? `<span class="today-next"><b>${esc(next.subject)} — ${esc(next.topic)}</b> · ${esc(new Date(next.class_start).toLocaleString(curLang() === 'bn' ? 'bn-BD' : 'en-GB', { weekday: 'short', hour: 'numeric', minute: '2-digit' }))} <span class="cd-chip" data-cd-start="${Date.parse(next.class_start)}" data-cd-end="${Date.parse(next.class_start) + (Number(next.hours) || 0.5) * 3600000}">${esc(cdText(Date.parse(next.class_start), Date.parse(next.class_start) + (Number(next.hours) || 0.5) * 3600000))}</span></span>${joinable ? `<a class="btn btn-orange btn-sm" href="classroom?gid=${encodeURIComponent(next.gid)}">🎥 ${esc(L({ en: 'Join class', bn: 'ক্লাসে যোগ দিন' }))}</a>` : ''}` : ''}${actions ? `<a class="today-actions" href="dashboard">⏰ ${esc(L({ en: actions + ' thing' + (actions > 1 ? 's' : '') + ' need' + (actions > 1 ? '' : 's') + ' you', bn: actions + 'টি কাজ আপনার অপেক্ষায়' }))} →</a>` : ''}</div>`;
+  } catch (e) { /* stay hidden */ }
+}
+/* Text-size toggle (A / A+): bigger text for easier reading, remembered. */
+function applyTextSize() {
+  let big = false;
+  try { big = localStorage.getItem('microedu_textsize') === 'big'; } catch (e) { /* ignore */ }
+  document.body.classList.toggle('big-text', big);
+  const b = $('textSizeBtn'); if (b) b.textContent = big ? 'A' : 'A+';
+}
+function addTextSizeToggle() {
+  const actions = document.querySelector('.top-actions');
+  if (!actions || $('textSizeBtn')) return;
+  const b = document.createElement('button');
+  b.type = 'button'; b.id = 'textSizeBtn'; b.className = 'btn btn-ghost btn-sm textsize-btn';
+  b.title = 'Bigger text / বড় লেখা';
+  b.onclick = () => {
+    let big = false;
+    try { big = localStorage.getItem('microedu_textsize') === 'big'; localStorage.setItem('microedu_textsize', big ? 'normal' : 'big'); } catch (e) { /* ignore */ }
+    applyTextSize();
+  };
+  actions.insertBefore(b, actions.firstChild);
+  applyTextSize();
+}
+function loadAll() { loadTeachers(); loadPeople(); loadStats(); loadMine(); loadToday(); addTextSizeToggle(); initDeviceTest(); restoreSession(); updateHeaderUser(); loadBranches(); restoreHelpDraft(); initHelpParams(); addPasswordToggles(); initClassroom(); }
 
 /* ---------- password show/hide eye on every password field ---------- */
 function addPasswordToggles() {
@@ -1405,7 +1680,7 @@ async function initClassroom() {
       const d = await api('/api/requests/join', { method: 'POST', body: JSON.stringify({ gid }) });
       const room = String(d.class_link || '').replace(/^https?:\/\/meet\.jit\.si\//, '');
       const src = `https://meet.jit.si/${room}#config.disableDeepLinking=true&config.prejoinPageEnabled=false`;
-      set('crBody', `<iframe id="crFrame" src="${esc(src)}" allow="camera; microphone; fullscreen; display-capture; autoplay; clipboard-write" allowfullscreen></iframe><p class="muted">${L({ en: 'The class runs right here in your browser — no app to install. If camera or microphone does not start, allow permission when the browser asks.', bn: 'ক্লাস এখানেই ব্রাউজারে চলছে — কোনো অ্যাপ ইনস্টল করতে হবে না। ক্যামেরা বা মাইক্রোফোন না চললে ব্রাউজারের অনুমতি দিন।' })} <a href="${esc(src)}" target="_blank" rel="noopener">${L({ en: 'Open in a new tab instead', bn: 'নতুন ট্যাবে খুলুন' })}</a></p><p><a class="btn btn-ghost btn-sm" href="dashboard">${L({ en: 'Leave class (you can rejoin while time remains)', bn: 'ক্লাস ছাড়ুন (সময় থাকলে আবার যোগ দিতে পারবেন)' })}</a></p>`);
+      set('crBody', `<iframe id="crFrame" src="${esc(src)}" allow="camera; microphone; fullscreen; display-capture; autoplay; clipboard-write" allowfullscreen></iframe><p class="muted">${L({ en: 'The class runs right here in your browser — no app to install. If camera or microphone does not start, allow permission when the browser asks.', bn: 'ক্লাস এখানেই ব্রাউজারে চলছে — কোনো অ্যাপ ইনস্টল করতে হবে না। ক্যামেরা বা মাইক্রোফোন না চললে ব্রাউজারের অনুমতি দিন।' })} <a href="${esc(src)}" target="_blank" rel="noopener">${L({ en: 'Open in a new tab instead', bn: 'নতুন ট্যাবে খুলুন' })}</a> · <a href="devicetest" target="_blank" rel="noopener">${L({ en: 'Test camera & mic', bn: 'ক্যামেরা ও মাইক পরীক্ষা করুন' })}</a></p><p style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn btn-ghost btn-sm" href="dashboard">${L({ en: 'Leave class (you can rejoin while time remains)', bn: 'ক্লাস ছাড়ুন (সময় থাকলে আবার যোগ দিতে পারবেন)' })}</a><button class="btn btn-ghost btn-sm" type="button" onclick="crExtend15('${esc(gid)}')">⏱️ ${L({ en: 'Need +15 min', bn: '+১৫ মিনিট দরকার' })}</button><button class="btn btn-ghost btn-sm" type="button" onclick="document.getElementById('crProblem').classList.toggle('hidden')">🆘 ${L({ en: 'Problem?', bn: 'সমস্যা?' })}</button></p><div id="crProblem" class="hidden"><textarea id="crProblemNote" rows="3" placeholder="${L({ en: 'What is the problem? (e.g. teacher has not joined, sound is broken)', bn: 'সমস্যাটি কী? (যেমন: শিক্ষক যোগ দেননি, শব্দ আসছে না)' })}"></textarea><p><button class="btn btn-primary btn-sm" type="button" onclick="crProblemGo('${esc(gid)}')">${L({ en: 'Report to microedu now', bn: 'এখনই microedu-কে জানান' })}</button></p></div><div class="msg" id="crMsg"></div>`);
       if (d.closes_at) startTimer(d.closes_at);
     } catch (e) {
       if (e.data && e.data.reason === 'too_early' && req && req.class_start) {
@@ -1422,6 +1697,20 @@ async function initClassroom() {
   };
   tryJoin();
 }
+window.crProblemGo = async gid => {
+  const note = (($('crProblemNote') || {}).value || '').trim();
+  try {
+    await api('/api/requests/problem', { method: 'POST', body: JSON.stringify({ gid, note }) });
+    msg($('crMsg'), L({ en: 'Reported — microedu admin has been alerted right away. Your refund right is protected.', bn: 'জানানো হয়েছে — microedu অ্যাডমিনকে এখনই সতর্ক করা হয়েছে। আপনার ফেরতের অধিকার সুরক্ষিত।' }));
+    const b = $('crProblem'); if (b) b.classList.add('hidden');
+  } catch (e) { msg($('crMsg'), e.message, false); }
+};
+window.crExtend15 = async gid => {
+  try {
+    await api('/api/requests/extend', { method: 'POST', body: JSON.stringify({ gid, minutes: 15 }) });
+    msg($('crMsg'), L({ en: '+15 minutes requested — microedu will approve it. The class continues meanwhile.', bn: '+১৫ মিনিট চাওয়া হয়েছে — microedu অনুমোদন করবে। এর মধ্যে ক্লাস চলতে থাকবে।' }));
+  } catch (e) { msg($('crMsg'), e.message, false); }
+};
 window.crDone = async gid => {
   try { await api('/api/payments/confirm', { method: 'POST', body: JSON.stringify({ gid, status: 'Done' }) }); location.href = 'dashboard'; }
   catch (e) { msg($('crMsg'), e.message, false); }
@@ -1470,7 +1759,7 @@ const BN = {
   heroPill: '🎓 মাইক্রো এডু. সাপোর্ট — লাইভ ১-টু-১ অনলাইন টিউশন',
   heroTitle: 'একটা টপিকে আটকে গেছেন?<br>আসল শিক্ষকের কাছে <span class="u-line">লাইভ</span> শিখুন।',
   heroLead: 'একবার রেজিস্টার করুন, যাচাই করা শিক্ষক বেছে নিন, ঠিক কোন অধ্যায় বা টপিকে আটকে আছেন তা লিখুন — আর আপনার সময়ে লাইভ ক্লাসে যোগ দিন। যেকোনো বিষয়, যেকোনো লেভেল, বাংলাদেশের যেকোনো জায়গা থেকে।',
-  heroFind: 'শিক্ষক খুঁজুন →', heroJoinTeacher: 'শিক্ষক হিসেবে যোগ দিন',
+  heroFind: 'শিক্ষক খুঁজুন →', heroJoinTeacher: 'রেজিস্টার করুন — ফ্রি',
   heroP1: '✔ যাচাই করা শিক্ষকের সিভি', heroP2: '✔ যেকোনো বিষয়, যেকোনো লেভেল', heroP3: '✔ সম্পূর্ণ টাকা ফেরতের গ্যারান্টি',
   fc1t: 'বিশ্বস্ত শিক্ষক', fc1s: 'প্রতিটি প্রোফাইলে বিস্তারিত সিভি',
   fc2t: 'লাইভ ক্লাসের লিংক', fc2s: 'প্রাইভেট ভিডিও রুম, আপনার সময়ে',
@@ -1524,7 +1813,20 @@ const BN = {
   lblSubjects: 'বিষয়সমূহ *', phSubjects: 'পরিসংখ্যান, Excel',
   lblLevelCv: 'লেভেল *', phLevelCv: 'অনার্স / HSC / SSC',
   lblAddress: 'ঠিকানা *', phAddress: 'জেলা, বিভাগ',
-  lblAvail: 'প্রতিদিনের ফ্রি সময়', phAvail: 'সন্ধ্যা ৬টা – রাত ১০টা',
+  lblAvail: 'কোন কোন দিন পড়াতে পারবেন', phAvail: 'সন্ধ্যা ৬টা – রাত ১০টা',
+  availFrom: 'থেকে', availTo: 'পর্যন্ত',
+  sortLbl: 'সাজান:', sortMatch: 'সেরা মিল', sortRate: 'সবচেয়ে কম রেট', sortRating: 'সর্বোচ্চ রেটিং', sortClasses: 'সবচেয়ে বেশি ক্লাস শেষ',
+  fltFree: 'শুধু ফ্রি', fltTime: 'সময় নেন', fltToday: 'আজ পাওয়া যাবে', fltFav: '★ পছন্দের',
+  dtTitle: 'ক্যামেরা ও মাইক্রোফোন পরীক্ষা করুন',
+  dtIntro: 'ক্লাসের ৫ মিনিট আগে এটি করুন। কিছুই রেকর্ড বা কোথাও পাঠানো হয় না — পরীক্ষাটি শুধু আপনার ব্রাউজারেই চলে।',
+  dtCam: '১. ক্যামেরা', dtCamWait: 'ক্যামেরা এখনো চালু হয়নি।', dtCamBtn: 'ক্যামেরা ও মাইক পরীক্ষা শুরু করুন',
+  dtMic: '২. মাইক্রোফোন', dtMicWait: 'পরীক্ষা শুরুর পর কথা বলুন — বারটি নড়বে।',
+  dtSpk: '৩. স্পিকার', dtSpkBtn: '🔊 পরীক্ষার শব্দ বাজান', dtSpkNote: 'একটি ছোট বিপ শুনতে পাবেন। না শুনলে ভলিউম দেখুন।',
+  dtHelpTitle: 'ক্যামেরা বা মাইক আটকে আছে?',
+  dtHelp1: 'ব্রাউজারের অ্যাড্রেস বারে লক / ক্যামেরা আইকনে চাপ দিয়ে এই সাইটের জন্য ক্যামেরা + মাইক্রোফোন অনুমতি দিন।',
+  dtHelp2: 'ক্যামেরা ব্যবহার করা অন্য অ্যাপ (Zoom, Meet, ক্যামেরা অ্যাপ) বন্ধ করুন।',
+  dtHelp3: 'পেজটি আবার লোড করে পরীক্ষা শুরু করুন।',
+  dtBack: 'ড্যাশবোর্ডে ফিরুন',
   lblPricing: 'আপনি কীভাবে চার্জ করবেন?', priceHourly: 'ঘণ্টার রেট', priceBidding: 'বিডিং (ছাত্ররা দাম প্রস্তাব করবে)', priceFree: 'ফ্রি সার্ভিস',
   lblClassTime: 'ক্লাসের তারিখ ও সময়', joinNote: 'ক্লাসের লিংক লুকানো থাকে — আপনি ও আপনার শিক্ষক শুধু এই সময়ে Join Class বোতাম দিয়ে ঢুকতে পারবেন।',
   adminTitle: '🛡️ microedu অ্যাডমিন', adminExtTitle: '⏱️ সময় বাড়ানোর অনুরোধ',
@@ -1663,6 +1965,7 @@ function rerenderDynamic() {
     }
     const st = $('suggestTitle');
     if (st && !st.classList.contains('hidden') && $('suggestBtn')) $('suggestBtn').click();
+    if ($('todayStrip')) loadToday();
     const ts = $('tSearch');
     if (ts && ts.value) ts.dispatchEvent(new Event('input'));
     if ($('peopleBody')) loadPeople();

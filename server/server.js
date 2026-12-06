@@ -60,6 +60,12 @@ for (const sql of [
   'ALTER TABLE payments ADD COLUMN refund_reason TEXT',
   'ALTER TABLE tuition_requests ADD COLUMN auto_released INTEGER DEFAULT 0',
   'ALTER TABLE tuition_requests ADD COLUMN reminded_10 INTEGER DEFAULT 0',
+  `CREATE TABLE IF NOT EXISTS favourites (person_id INTEGER NOT NULL, teacher_id INTEGER NOT NULL, created_at TEXT DEFAULT (datetime('now')), PRIMARY KEY (person_id, teacher_id))`,
+  `CREATE TABLE IF NOT EXISTS class_problems (id INTEGER PRIMARY KEY AUTOINCREMENT, gid TEXT NOT NULL, person_id INTEGER NOT NULL, note TEXT, created_at TEXT DEFAULT (datetime('now')))`,
+  'ALTER TABLE cv_details ADD COLUMN avail_days TEXT',
+  'ALTER TABLE cv_details ADD COLUMN avail_start TEXT',
+  'ALTER TABLE cv_details ADD COLUMN avail_end TEXT',
+  'ALTER TABLE tuition_requests ADD COLUMN responded_at TEXT',
   'ALTER TABLE tuition_requests ADD COLUMN resolve_reminded1 INTEGER DEFAULT 0',
   'ALTER TABLE tuition_requests ADD COLUMN resolve_reminded5 INTEGER DEFAULT 0',
 ]) { try { db.exec(sql); } catch { /* column already exists */ } }
@@ -95,7 +101,17 @@ function mailTo(personId, subject, text) {
 const teacherStats = teacherId => {
   const c = db.prepare("SELECT COUNT(*) n FROM tuition_requests WHERE teacher_id=? AND status='Done'").get(teacherId);
   const r = db.prepare("SELECT AVG(f.ranking) avg, COUNT(f.ranking) n FROM feedback_evaluation f JOIN tuition_requests t ON t.gid=f.gid WHERE t.teacher_id=? AND f.ranking IS NOT NULL").get(teacherId);
-  return { completed: c ? c.n : 0, rating_avg: r && r.avg !== null ? Math.round(Number(r.avg) * 10) / 10 : null, rating_count: r ? r.n : 0 };
+  const resp = db.prepare("SELECT AVG((julianday(responded_at)-julianday(created_at))*1440) mins FROM tuition_requests WHERE teacher_id=? AND responded_at IS NOT NULL").get(teacherId);
+  const rep = db.prepare("SELECT COUNT(*) n FROM (SELECT student_id FROM tuition_requests WHERE teacher_id=? AND status='Done' GROUP BY student_id HAVING COUNT(*)>=2)").get(teacherId);
+  return { completed: c ? c.n : 0, rating_avg: r && r.avg !== null ? Math.round(Number(r.avg) * 10) / 10 : null, rating_count: r ? r.n : 0, response_avg_min: resp && resp.mins !== null ? Math.round(Number(resp.mins)) : null, repeat_students: rep ? rep.n : 0 };
+};
+const completeness = (p, cv) => {
+  if (!cv) return 0;
+  const fields = ['education','university','profession','experience','speciality','subjects','level','address'];
+  let n = fields.filter(f => cv[f]).length;
+  if (p && p.photo_data) n++;
+  if (cv.avail_days) n++;
+  return Math.round(n / 10 * 100);
 };
 const pub = p => p && ({ id:p.id, role:p.role, name:p.name, email:p.email, phone:p.phone, mobile:p.mobile, picture:p.picture, created_at:p.created_at, photo_data:p.photo_data||null, photo_mode:p.photo_mode||'personal', group_name:p.group_name||null });
 /* Public view: anonymous members are masked — no name, contacts or photo. */
@@ -304,13 +320,20 @@ const routes = {
     const pricing = ['hourly','bidding','free'].includes(cv.pricing_type) ? cv.pricing_type : 'hourly';
     const rate = pricing==='free' ? 0 : (Number(cv.rate_bdt_per_hour)||500);
     const acceptsTime = cv.accepts_time_exchange ? 1 : 0;
+    const DAYS = ['Sat','Sun','Mon','Tue','Wed','Thu','Fri'];
+    const availDays = Array.isArray(cv.avail_days) ? cv.avail_days.filter(d => DAYS.includes(d)) : (typeof cv.avail_days === 'string' ? cv.avail_days.split(',').map(s => s.trim()).filter(d => DAYS.includes(d)) : []);
+    const okTime = t => /^([01]\d|2[0-3]):[0-5]\d$/.test(t || '');
+    const availStart = okTime(cv.avail_start) ? cv.avail_start : null;
+    const availEnd = okTime(cv.avail_end) ? cv.avail_end : null;
+    const fmtT = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); const ap = h >= 12 ? 'pm' : 'am'; return ((h % 12) || 12) + (m ? ':' + String(m).padStart(2, '0') : '') + ap; };
+    const availText = availDays.length ? availDays.join(', ') + (availStart && availEnd ? ' · ' + fmtT(availStart) + '–' + fmtT(availEnd) : '') : (cv.available_time || null);
     const existing = cvOf(me.id);
     if (existing) {
-      db.prepare('UPDATE cv_details SET education=?,university=?,profession=?,position=?,experience=?,speciality=?,subjects=?,level=?,address=?,available_time=?,rate_bdt_per_hour=?,pricing_type=?,expertise_time=?,teacher_ready=1,accepts_time_exchange=?,cv_file_name=? WHERE person_id=?')
-        .run(cv.education,cv.university,cv.profession,cv.position||null,cv.experience,cv.speciality,cv.subjects,cv.level,cv.address,cv.available_time||null,rate,pricing,cv.expertise_time||null,acceptsTime,cv.cv_file_name||existing.cv_file_name||null,me.id);
+      db.prepare('UPDATE cv_details SET education=?,university=?,profession=?,position=?,experience=?,speciality=?,subjects=?,level=?,address=?,available_time=?,rate_bdt_per_hour=?,pricing_type=?,expertise_time=?,teacher_ready=1,accepts_time_exchange=?,cv_file_name=?,avail_days=?,avail_start=?,avail_end=? WHERE person_id=?')
+        .run(cv.education,cv.university,cv.profession,cv.position||null,cv.experience,cv.speciality,cv.subjects,cv.level,cv.address,availText,rate,pricing,cv.expertise_time||null,acceptsTime,cv.cv_file_name||existing.cv_file_name||null,availDays.join(',')||null,availStart,availEnd,me.id);
     } else {
-      db.prepare('INSERT INTO cv_details(person_id,education,university,profession,position,experience,speciality,subjects,level,address,available_time,rate_bdt_per_hour,pricing_type,expertise_time,teacher_ready,accepts_time_exchange,cv_file_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        .run(me.id,cv.education,cv.university,cv.profession,cv.position||null,cv.experience,cv.speciality,cv.subjects,cv.level,cv.address,cv.available_time||null,rate,pricing,cv.expertise_time||null,1,acceptsTime,cv.cv_file_name||null);
+      db.prepare('INSERT INTO cv_details(person_id,education,university,profession,position,experience,speciality,subjects,level,address,available_time,rate_bdt_per_hour,pricing_type,expertise_time,teacher_ready,accepts_time_exchange,cv_file_name,avail_days,avail_start,avail_end) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(me.id,cv.education,cv.university,cv.profession,cv.position||null,cv.experience,cv.speciality,cv.subjects,cv.level,cv.address,availText,rate,pricing,cv.expertise_time||null,1,acceptsTime,cv.cv_file_name||null,availDays.join(',')||null,availStart,availEnd);
     }
     send(res,200,{person:pub(me), cv:cvOf(me.id)});
   },
@@ -410,8 +433,34 @@ const routes = {
     /* Powers the I Need Help name search — signed-in members only, and
        contact details are never included (see pubCard). */
     const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
-    const teachers = db.prepare('SELECT p.* FROM registered_people p JOIN cv_details c ON c.person_id=p.id WHERE c.teacher_ready=1 ORDER BY p.id').all().map(p => ({...pubCard(p), cv:cvOf(p.id), ...teacherStats(p.id)}));
+    const favs = new Set(db.prepare('SELECT teacher_id FROM favourites WHERE person_id=?').all(me.id).map(x => x.teacher_id));
+    const teachers = db.prepare('SELECT p.* FROM registered_people p JOIN cv_details c ON c.person_id=p.id WHERE c.teacher_ready=1 ORDER BY p.id').all().map(p => { const cv = cvOf(p.id); return {...pubCard(p), cv, ...teacherStats(p.id), completeness: completeness(p, cv), fav: favs.has(p.id)}; });
     send(res,200,{teachers});
+  },
+  'POST /api/favourites/toggle': async (req,res) => {
+    const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
+    const b = await body(req);
+    const tid = Number(b.teacher_id) || 0;
+    if (!tid || tid === me.id) return send(res,400,{error:'Teacher not found'});
+    const t = db.prepare('SELECT id FROM registered_people WHERE id=?').get(tid);
+    if (!t) return send(res,404,{error:'Teacher not found'});
+    const has = db.prepare('SELECT 1 AS x FROM favourites WHERE person_id=? AND teacher_id=?').get(me.id, tid);
+    if (has) { db.prepare('DELETE FROM favourites WHERE person_id=? AND teacher_id=?').run(me.id, tid); return send(res,200,{ok:true, fav:false}); }
+    db.prepare('INSERT INTO favourites(person_id,teacher_id) VALUES(?,?)').run(me.id, tid);
+    send(res,200,{ok:true, fav:true});
+  },
+  'POST /api/requests/problem': async (req,res) => {
+    const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
+    const b = await body(req);
+    const r = db.prepare('SELECT * FROM tuition_requests WHERE gid=?').get(b.gid || '');
+    if (!r) return send(res,404,{error:'Request not found'});
+    if (r.student_id !== me.id && r.teacher_id !== me.id) return send(res,403,{error:'Only this class’s student and teacher can report a problem'});
+    if (!['Confirm','Ongoing','Done'].includes(r.status)) return send(res,400,{error:'Problems can be reported for a confirmed class'});
+    const note = String(b.note || '').trim().slice(0, 500);
+    db.prepare('INSERT INTO class_problems(gid,person_id,note) VALUES(?,?,?)').run(r.gid, me.id, note || null);
+    notify(1, '🆘 Problem reported in class ' + r.subject + ' · ' + r.topic + ' (GID ' + r.gid + ') by ' + me.name + (note ? ': ' + note : ''), r.gid);
+    mailTo(1, 'microedu class problem — ' + r.subject, 'Problem reported by ' + me.name + ' in class ' + r.subject + ' · ' + r.topic + ' (GID ' + r.gid + ')' + (note ? ': ' + note : ''));
+    send(res,200,{ok:true});
   },
   'POST /api/subscriptions': async (req,res) => {
     const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
@@ -488,7 +537,7 @@ const routes = {
   'GET /api/payments/to-verify': (req,res) => {
     const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
     if (me.id!==1) return send(res,403,{error:'microedu admin only'});
-    const rows = db.prepare("SELECT p.gid, p.amount_bdt, p.trxid, p.sender, t.subject, t.topic, s.name AS student_name, te.name AS teacher_name FROM payments p JOIN tuition_requests t ON t.gid=p.gid JOIN registered_people s ON s.id=t.student_id JOIN registered_people te ON te.id=t.teacher_id WHERE p.trxid IS NOT NULL AND p.verified=0 AND p.rejected=0 ORDER BY p.id DESC").all();
+    const rows = db.prepare("SELECT p.gid, p.amount_bdt, p.trxid, p.sender, p.created_at AS payment_at, t.subject, t.topic, s.name AS student_name, s.phone AS student_phone, s.mobile AS student_mobile, te.name AS teacher_name FROM payments p JOIN tuition_requests t ON t.gid=p.gid JOIN registered_people s ON s.id=t.student_id JOIN registered_people te ON te.id=t.teacher_id WHERE p.trxid IS NOT NULL AND p.verified=0 AND p.rejected=0 ORDER BY p.id ASC").all();
     send(res,200,{payments: rows});
   },
 
@@ -562,8 +611,8 @@ const routes = {
     if (r.teacher_response==='Accepted' || r.teacher_response==='Declined') return send(res,400,{error:'You have already answered this request'});
     if (onHold(r)) return send(res,400,{error:'This request is on hold for a day — the student is trying another teacher for this help first'});
     if (!['Accepted','Declined'].includes(b.response)) return send(res,400,{error:'response must be Accepted or Declined'});
-    if (b.response==='Declined') db.prepare("UPDATE tuition_requests SET teacher_response='Declined', status='Cancelled' WHERE gid=?").run(r.gid);
-    else db.prepare("UPDATE tuition_requests SET teacher_response='Accepted' WHERE gid=?").run(r.gid);
+    if (b.response==='Declined') db.prepare("UPDATE tuition_requests SET teacher_response='Declined', status='Cancelled', responded_at=datetime('now') WHERE gid=?").run(r.gid);
+    else db.prepare("UPDATE tuition_requests SET teacher_response='Accepted', responded_at=datetime('now') WHERE gid=?").run(r.gid);
     notify(r.student_id, b.response === 'Accepted'
       ? '✅ ' + me.name + ' accepted your request — ' + r.subject + ' · ' + r.topic + '. You can now pay in My Requests.'
       : '❌ ' + me.name + ' declined your request — ' + r.subject + ' · ' + r.topic + '.', r.gid);
@@ -606,7 +655,7 @@ const routes = {
     if (r.student_id!==me.id && r.teacher_id!==me.id) return send(res,403,{error:'Only this class\u2019s student and teacher can ask for more time'});
     /* Extra time only makes sense for a live, confirmed class. */
     if (!['Confirm','Ongoing'].includes(r.status)) return send(res,400,{error:'Only a confirmed class can ask for more time'});
-    const mins = [30,60].includes(Number(b.minutes)) ? Number(b.minutes) : 30;
+    const mins = [15,30,60].includes(Number(b.minutes)) ? Number(b.minutes) : 30;
     db.prepare("UPDATE tuition_requests SET extension_status='Requested', extension_minutes=? WHERE gid=?").run(mins,r.gid);
     send(res,200,{request: stripLink(db.prepare('SELECT * FROM tuition_requests WHERE gid=?').get(r.gid))});
   },
@@ -782,13 +831,14 @@ const routes = {
     const words = [...new Set(((q.get('subject')||'') + ' ' + (q.get('topic')||'') + ' ' + (q.get('chapter')||'')).toLowerCase().split(/[^a-z0-9\u0980-\u09FF]+/).filter(w => w.length >= 3))];
     const level = (q.get('level')||'').toLowerCase().trim();
     const rows = db.prepare('SELECT p.* FROM registered_people p JOIN cv_details c ON c.person_id=p.id WHERE c.teacher_ready=1 ORDER BY p.id').all();
+    const favSet = new Set(db.prepare('SELECT teacher_id FROM favourites WHERE person_id=?').all(me.id).map(x => x.teacher_id));
     const scored = rows.map(p => {
       const cv = cvOf(p.id);
       const hay = ((cv.subjects||'') + ' ' + (cv.speciality||'') + ' ' + (cv.expertise_time||'') + ' ' + (cv.profession||'')).toLowerCase();
       const matched = words.filter(w => hay.includes(w));
       let score = matched.length;
       if (level && (cv.level||'').toLowerCase().includes(level)) score += 2;
-      return {...pubCard(p), cv, match_score: score, matched, ...teacherStats(p.id)};
+      return {...pubCard(p), cv, match_score: score, matched, ...teacherStats(p.id), completeness: completeness(p, cv), fav: favSet.has(p.id)};
     });
     scored.sort((a,b) => b.match_score - a.match_score || (Number(a.cv.rate_bdt_per_hour)||0) - (Number(b.cv.rate_bdt_per_hour)||0));
     send(res,200,{teachers: scored.slice(0,6)});

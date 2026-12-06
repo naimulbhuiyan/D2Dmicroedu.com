@@ -125,6 +125,8 @@
            Each step is a link to where that activity lives, so the member
            can check every stage. Filled in by renderFlow() in app.js. -->
       <div class="do-now hidden" id="doNowBanner"></div>
+      <div class="card narrow hidden" id="checklistCard"></div>
+      <div class="card narrow hidden" id="learningCard"></div>
       <div class="card narrow hidden" id="adminCard">
         <h3 data-i18n="adminTitle">🛡️ microedu admin</h3>
         <p class="admin-summary" id="adminSummary"></p>
@@ -167,7 +169,19 @@
           <div class="row"><div><label data-i18n="lblSubjects">Subjects *</label><input id="tSubjects" required data-i18n-ph="phSubjects" placeholder="Statistics, Excel"></div>
           <div><label data-i18n="lblLevelCv">Level *</label><input id="tLevel" required data-i18n-ph="phLevelCv" placeholder="Honors / HSC / SSC"></div></div>
           <div class="row"><div><label data-i18n="lblAddress">Address *</label><input id="tAddress" required data-i18n-ph="phAddress" placeholder="District, Division"></div>
-          <div><label data-i18n="lblAvail">Daily available time</label><input id="tAvail" data-i18n-ph="phAvail" placeholder="6pm – 10pm"></div></div>
+          <div><label data-i18n="lblAvail">Days I can teach</label>
+            <div class="day-picker" id="tAvailDays">
+              <label><input type="checkbox" value="Sat"> Sat</label>
+              <label><input type="checkbox" value="Sun"> Sun</label>
+              <label><input type="checkbox" value="Mon"> Mon</label>
+              <label><input type="checkbox" value="Tue"> Tue</label>
+              <label><input type="checkbox" value="Wed"> Wed</label>
+              <label><input type="checkbox" value="Thu"> Thu</label>
+              <label><input type="checkbox" value="Fri"> Fri</label>
+            </div>
+            <div class="avail-times"><span data-i18n="availFrom">From</span> <input type="time" id="tAvailStart" value="18:00"> <span data-i18n="availTo">to</span> <input type="time" id="tAvailEnd" value="22:00"></div>
+            <input id="tAvail" type="hidden">
+          </div></div>
           <div class="row"><div><label data-i18n="lblPricing">How will you charge?</label><select id="tPricing"><option value="hourly" data-i18n="priceHourly">Hourly rate</option><option value="bidding" data-i18n="priceBidding">Bidding (students offer a price)</option><option value="free" data-i18n="priceFree">Free service</option></select></div>
           <div><label id="tRateLabel" data-i18n="lblRate">Rate (BDT / hour)</label><input id="tRate" type="number" value="500" min="0"></div></div>
           <label data-i18n="lblExpTime">Expertise-wise time</label><textarea id="tExpTime" rows="2" data-i18n-ph="phExpTime" placeholder="Statistics: Sat–Thu 6–8pm · Excel: Friday 10am–12pm"></textarea>

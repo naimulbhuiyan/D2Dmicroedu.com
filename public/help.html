@@ -89,6 +89,18 @@
       </div>
 
       <h3 class="list-title hidden" id="suggestTitle" data-i18n="suggestTitle">Suggested for you</h3>
+      <div class="suggest-tools hidden" id="suggestTools">
+        <label><span data-i18n="sortLbl">Sort:</span> <select id="suggestSort">
+          <option value="match" data-i18n="sortMatch">Best match</option>
+          <option value="rate" data-i18n="sortRate">Lowest rate</option>
+          <option value="rating" data-i18n="sortRating">Highest rated</option>
+          <option value="classes" data-i18n="sortClasses">Most classes done</option>
+        </select></label>
+        <label class="tool-check"><input type="checkbox" id="fltFree"> <span data-i18n="fltFree">Free only</span></label>
+        <label class="tool-check"><input type="checkbox" id="fltTime"> <span data-i18n="fltTime">Accepts time</span></label>
+        <label class="tool-check"><input type="checkbox" id="fltToday"> <span data-i18n="fltToday">Available today</span></label>
+        <label class="tool-check"><input type="checkbox" id="fltFav"> <span data-i18n="fltFav">★ Favourites</span></label>
+      </div>
       <div class="grid" id="suggestList"></div>
 
       <div class="card hidden" id="suggestActions">
