@@ -159,7 +159,8 @@ window.goHelp = () => { location.href = 'help'; };
 window.goTeach = () => {
   const c = $('teacherCard');
   if (!c) { location.href = 'dashboard#teacher'; return; }
-  setDashView('teacher');
+  try { sessionStorage.setItem('microedu_become_teacher', '1'); } catch (e) { /* ignore */ }
+  showTab('teacher');
   showTeacherForm(true);
   c.scrollIntoView({ behavior: 'smooth', block: 'start' });
   c.classList.add('flash');
@@ -383,6 +384,7 @@ function shrinkPhoto(file) {
 function showProfile(p, cv) {
   if (!p || !$('profileBox')) return;
   window.myCv = cv || null;
+  hideEl('signCard');
   $('profileBox').classList.remove('hidden');
   /* Signed in: the sign-in form goes away and the full dashboard page
      (teacher profile, wallet, time bank, requests) opens. Logged out,
@@ -431,6 +433,7 @@ function showProfile(p, cv) {
     } else { tSum.innerHTML = ''; showTeacherForm(true); }
   }
   applyDashView();
+  renderTeachCta();
   /* A typed-but-unsaved teacher profile survives a session timeout:
      the draft (saved on every keystroke) wins over the saved CV. */
   restoreTeacherDraft();
@@ -1102,7 +1105,7 @@ function renderChecklist(d) {
   const isTeacher = !!(window.myCv && Number(window.myCv.teacher_ready || 0));
   const hasAvail = !!(window.myCv && window.myCv.avail_days);
   const steps = [
-    { done: hasPhoto, text: L({ en: 'Add your profile picture', bn: 'প্রোফাইল ছবি যোগ করুন' }), act: `<button class="btn btn-ghost btn-sm" type="button" onclick="document.getElementById('profileCard')?.scrollIntoView({behavior:'smooth'})">${esc(L({ en: 'Add photo', bn: 'ছবি যোগ করুন' }))}</button>` },
+    { done: hasPhoto, text: L({ en: 'Add your profile picture', bn: 'প্রোফাইল ছবি যোগ করুন' }), act: `<button class="btn btn-ghost btn-sm" type="button" onclick="showTab('profile');setTimeout(()=>document.getElementById('profileBox')?.scrollIntoView({behavior:'smooth'}),80)">${esc(L({ en: 'Add photo', bn: 'ছবি যোগ করুন' }))}</button>` },
     { done: hasClass, text: L({ en: 'Book your first class', bn: 'প্রথম ক্লাস বুক করুন' }), act: `<a class="btn btn-ghost btn-sm" href="help">${esc(L({ en: 'Find a teacher', bn: 'শিক্ষক খুঁজুন' }))}</a>` },
     { done: isTeacher && hasAvail, text: isTeacher ? L({ en: 'Set the days you can teach', bn: 'কোন কোন দিন পড়াতে পারবেন ঠিক করুন' }) : L({ en: 'Want to teach? Complete your teacher profile', bn: 'পড়াতে চান? শিক্ষক প্রোফাইল সম্পূর্ণ করুন' }), act: `<button class="btn btn-ghost btn-sm" type="button" onclick="editTeacherProfile()">${esc(L({ en: 'Teacher profile', bn: 'শিক্ষক প্রোফাইল' }))}</button>` },
   ];
@@ -1239,26 +1242,66 @@ function renderMine(d) {
     loadWallet();
 }
 /* ---------- dashboard view toggle: As Student / As Teacher ---------- */
-function applyDashView() {
+/* ---------- dashboard tabs: Profile / Student / Teacher ----------
+   Three tabs (user rule 6 Dec 2026). The Teacher tab appears only for
+   members who completed a teacher profile — nobody is marked teacher
+   or student anywhere; the tab simply opens once they register to
+   teach. The Student/Teacher choice still drives the flow card and
+   the do-now banner through microedu_dash_view. */
+function isTeacherReady() { return !!(window.myCv && Number(window.myCv.teacher_ready || 0)); }
+function teacherTabVisible() {
+  if (isTeacherReady()) return true;
+  try { return sessionStorage.getItem('microedu_become_teacher') === '1'; } catch (e) { return false; }
+}
+function currentTab() {
+  let t = 'student';
+  try { t = localStorage.getItem('microedu_dash_tab') || 'student'; } catch (e) { /* ignore */ }
+  if (t === 'teacher' && !teacherTabVisible()) t = 'student';
+  if (!['profile', 'student', 'teacher'].includes(t)) t = 'student';
+  return t;
+}
+function applyTabs() {
   if (!$('dashMain')) return;
-  const teacher = (localStorage.getItem('microedu_dash_view') || 'student') === 'teacher';
+  const tab = currentTab();
   const show = (id, yes) => { const el = $(id); if (el) el.classList.toggle('hidden', !yes); };
-  show('myReqCard', !teacher);
-  show('walletCard', teacher);
-  show('reqToMeCard', teacher);
-  show('feedbackCard', !teacher);
-  show('teacherCard', teacher);
-  const vs = $('viewStudent'), vt = $('viewTeacher');
-  if (vs) vs.classList.toggle('sel', !teacher);
-  if (vt) vt.classList.toggle('sel', teacher);
-  /* The flow card follows the view: the active service as a student is
-     a different booking from the active service as a teacher. */
+  show('tabProfile', tab === 'profile');
+  show('tabStudent', tab === 'student');
+  show('tabTeacher', tab === 'teacher');
+  show('tabBtnTeacher', teacherTabVisible());
+  const sel = (id, yes) => { const el = $(id); if (el) el.classList.toggle('sel', yes); };
+  sel('tabBtnProfile', tab === 'profile');
+  sel('tabBtnStudent', tab === 'student');
+  sel('tabBtnTeacher', tab === 'teacher');
+  /* Inside the Teacher tab the teacher profile card is always present;
+     the summary/form choice is handled by showTeacherForm. */
+  show('teacherCard', true);
   renderFlow(lastMineData);
   renderBanner(lastMineData);
 }
-window.setDashView = v => { localStorage.setItem('microedu_dash_view', v); applyDashView(); };
-on('viewStudent', 'onclick', () => setDashView('student'));
-on('viewTeacher', 'onclick', () => setDashView('teacher'));
+window.showTab = name => {
+  if (name === 'teacher' && !teacherTabVisible()) name = 'student';
+  try { localStorage.setItem('microedu_dash_tab', name); } catch (e) { /* ignore */ }
+  if (name === 'student' || name === 'teacher') { try { localStorage.setItem('microedu_dash_view', name); } catch (e) { /* ignore */ } }
+  applyTabs();
+};
+function applyDashView() { applyTabs(); }
+window.setDashView = v => showTab(v === 'teacher' ? 'teacher' : 'student');
+on('tabBtnProfile', 'onclick', () => showTab('profile'));
+on('tabBtnStudent', 'onclick', () => showTab('student'));
+on('tabBtnTeacher', 'onclick', () => showTab('teacher'));
+/* Profile tab card: the doorway to teaching. Teachers get a shortcut
+   to their Teacher tab; everyone else can start the teacher profile,
+   which reveals the Teacher tab. */
+function renderTeachCta() {
+  const el = $('teachCta'); if (!el) return;
+  if (isTeacherReady()) {
+    el.innerHTML = `<h3>👩‍🏫 ${esc(L({ en: 'You teach on microedu', bn: 'আপনি microedu-তে পড়ান' }))}</h3><p class="muted">${esc(L({ en: 'Your requests, wallet and teacher profile live in your Teacher tab.', bn: 'আপনার রিকোয়েস্ট, ওয়ালেট ও শিক্ষক প্রোফাইল Teacher ট্যাবে আছে।' }))}</p><p><button class="btn btn-primary btn-sm" type="button" onclick="showTab('teacher')">${esc(L({ en: 'Open my Teacher tab', bn: 'আমার Teacher ট্যাব খুলুন' }))}</button></p>`;
+  } else {
+    el.innerHTML = `<h3>👩‍🏫 ${esc(L({ en: 'Teach on microedu', bn: 'microedu-তে পড়ান' }))}</h3><p class="muted">${esc(L({ en: 'Anyone can teach here — complete your teacher profile (a few minutes) and your Teacher tab will open with requests and your wallet.', bn: 'এখানে যে কেউ পড়াতে পারেন — শিক্ষক প্রোফাইল সম্পূর্ণ করুন (কয়েক মিনিট), তাহলেই রিকোয়েস্ট ও ওয়ালেটসহ আপনার Teacher ট্যাব খুলবে।' }))}</p><p><button class="btn btn-primary btn-sm" type="button" onclick="goTeach()">${esc(L({ en: 'Become a teacher — complete my profile', bn: 'শিক্ষক হোন — প্রোফাইল সম্পূর্ণ করুন' }))}</button></p>`;
+  }
+}
+/* Tab wiring lives with applyTabs above; setDashView is kept as an
+   alias so older call sites open the matching tab. */
 
 /* ---------- notifications: stored on the server, shown in the bell panel ----------
    They stay until the member deletes them (✕ one by one, or Clear all).
@@ -1308,6 +1351,12 @@ document.addEventListener('click', e => {
    from. Clicks on buttons inside the notification do their own job. */
 window.goToReq = (ev, gid) => {
   if (ev && ev.target && ev.target.closest('button, a, input')) return;
+  /* Open the tab that holds this request first (Teacher tab for
+     requests to me, Student tab for my classes). */
+  if (lastMineData) {
+    const asT = (lastMineData.asTeacher || []).some(r => r.gid === gid);
+    showTab(asT ? 'teacher' : 'student');
+  }
   const el = document.getElementById('req-' + gid);
   if (!el) return;
   el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1483,7 +1532,7 @@ async function loadPeople() {
   try {
     const d = await api('/api/people');
     setText('peopleCounts', `Total members: ${d.total} · Teachers: ${d.counts.teachers} · Teach for time exchange: ${d.counts.time_teachers}`);
-    setHtml('peopleBody', d.people.map(p => `<tr><td data-label="${L({ en: 'ID', bn: 'আইডি' })}">${p.id}</td><td data-label="${L({ en: 'Type', bn: 'ধরন' })}">${p.cv && Number(p.cv.teacher_ready || 0) ? '👩‍🏫 Teacher' : 'Member'}</td><td data-label="${L({ en: 'Name', bn: 'নাম' })}">${!p.anonymous && p.photo_data ? `<img class="thumb" src="${p.photo_data}" alt=""> ` : ''}${esc(displayName(p))}</td><td data-label="${L({ en: 'Email', bn: 'ইমেইল' })}">${esc(p.email || '—')}</td><td data-label="${L({ en: 'Education', bn: 'শিক্ষা' })}">${esc(p.cv?.education || '')}</td><td data-label="${L({ en: 'University', bn: 'বিশ্ববিদ্যালয়' })}">${esc(p.cv?.university || '')}</td><td data-label="${L({ en: 'Profession', bn: 'পেশা' })}">${esc(p.cv?.profession || '')}</td><td data-label="${L({ en: 'Experience', bn: 'অভিজ্ঞতা' })}">${esc(p.cv?.experience || '')}</td><td data-label="${L({ en: 'Subscription', bn: 'সাবস্ক্রিপশন' })}">${p.subscription ? esc(p.subscription.plan) + ' (' + esc(p.subscription.status) + ')' : ''}</td></tr>`).join(''));
+    setHtml('peopleBody', d.people.map(p => `<tr><td data-label="${L({ en: 'ID', bn: 'আইডি' })}">${p.id}</td><td data-label="${L({ en: 'Name', bn: 'নাম' })}">${!p.anonymous && p.photo_data ? `<img class="thumb" src="${p.photo_data}" alt=""> ` : ''}${esc(displayName(p))}</td><td data-label="${L({ en: 'Email', bn: 'ইমেইল' })}">${esc(p.email || '—')}</td><td data-label="${L({ en: 'Education', bn: 'শিক্ষা' })}">${esc(p.cv?.education || '')}</td><td data-label="${L({ en: 'University', bn: 'বিশ্ববিদ্যালয়' })}">${esc(p.cv?.university || '')}</td><td data-label="${L({ en: 'Profession', bn: 'পেশা' })}">${esc(p.cv?.profession || '')}</td><td data-label="${L({ en: 'Experience', bn: 'অভিজ্ঞতা' })}">${esc(p.cv?.experience || '')}</td><td data-label="${L({ en: 'Subscription', bn: 'সাবস্ক্রিপশন' })}">${p.subscription ? esc(p.subscription.plan) + ' (' + esc(p.subscription.status) + ')' : ''}</td></tr>`).join(''));
     hideEl('peopleSignin'); hideEl('peopleCard', false);
   } catch (e) {
     /* Signed out: the list stays hidden behind a sign-in prompt
@@ -1505,6 +1554,8 @@ function clearSession() {
   localStorage.removeItem('microedu_token'); localStorage.removeItem('d2d_token'); localStorage.removeItem('microedu_login_at');
   const chip = document.querySelector('.user-chip');
   if (chip) chip.remove();
+  hideEl('signCard', false);
+  hideEl('dashMain');
   document.querySelectorAll('.top-actions a[href="dashboard"], .top-actions a[href="register"]').forEach(a => { a.style.display = ''; });
 }
 /* Signed-in state in the top menu bar, on every page: the member's own
@@ -1813,6 +1864,7 @@ const BN = {
   lblSubjects: 'বিষয়সমূহ *', phSubjects: 'পরিসংখ্যান, Excel',
   lblLevelCv: 'লেভেল *', phLevelCv: 'অনার্স / HSC / SSC',
   lblAddress: 'ঠিকানা *', phAddress: 'জেলা, বিভাগ',
+  tabProfile: '👤 প্রোফাইল', tabStudent: '🎓 ছাত্র', tabTeacher: '👩‍🏫 শিক্ষক',
   lblAvail: 'কোন কোন দিন পড়াতে পারবেন', phAvail: 'সন্ধ্যা ৬টা – রাত ১০টা',
   availFrom: 'থেকে', availTo: 'পর্যন্ত',
   sortLbl: 'সাজান:', sortMatch: 'সেরা মিল', sortRate: 'সবচেয়ে কম রেট', sortRating: 'সর্বোচ্চ রেটিং', sortClasses: 'সবচেয়ে বেশি ক্লাস শেষ',

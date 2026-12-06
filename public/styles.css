@@ -582,3 +582,9 @@ body.big-text p, body.big-text li, body.big-text .t-meta, body.big-text label { 
   .today-in { flex-direction: column; align-items: flex-start; }
   .suggest-tools { gap: 8px; }
 }
+
+/* ---------- dashboard tabs: Profile / Student / Teacher (6 Dec 2026) ---------- */
+.dash-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 14px; }
+.dash-tabs button { flex: 1 1 0; min-width: 110px; min-height: 48px; padding: 12px 14px; border: 1.5px solid var(--border); background: #fff; border-radius: 14px; font: inherit; font-weight: 800; font-size: 16px; color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.dash-tabs button.sel { background: var(--teal); border-color: var(--teal); color: #fff; box-shadow: var(--shadow); }
+.tab-panel > .card { margin-bottom: 16px; }
