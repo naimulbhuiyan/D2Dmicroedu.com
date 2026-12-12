@@ -802,3 +802,19 @@ footer{background:linear-gradient(165deg,#07333c,#082228 55%,#0b0e11)}
 /* single BN/EN language button (12 Dec 2026) */
 .lang-toggle{font:inherit;font-weight:800;font-size:14px;letter-spacing:.04em;color:var(--teal-dark);background:var(--teal-soft);border:1.5px solid var(--border);border-radius:999px;padding:7px 16px;cursor:pointer;transition:.16s}
 .lang-toggle:hover{border-color:var(--teal);transform:translateY(-1px)}
+
+/* ---------- interactive flow chart: own parts open, others locked ---------- */
+.wf-title{font-weight:800;font-size:13px;color:var(--teal-dark);margin:0 0 6px}
+.wf-step{display:block;border:1px solid transparent;border-radius:12px;padding:5px 8px}
+.wf-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.wf-step.openable{border-color:var(--border);background:#fbfdfd}
+.wf-step.openable .wf-head{cursor:pointer}
+.wf-step.now.openable{border-color:#f6c48b;background:#fff8f1}
+.wf-owner{font-size:11px;font-weight:700;color:var(--muted);background:#eef4f5;border-radius:999px;padding:1px 8px;white-space:nowrap}
+.wf-step.locked{opacity:.75}
+.wf-chev{margin-left:auto;color:var(--muted);transition:.16s}
+.wf-step.open .wf-chev{transform:rotate(180deg)}
+.wf-body{display:none;padding:4px 2px 8px 26px}
+.wf-step.open .wf-body{display:block}
+.wf-body .pay-box,.wf-body .refund-box{margin-top:6px}
+.eng-sub{font-size:12px;font-weight:600;opacity:.75}

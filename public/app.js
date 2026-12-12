@@ -774,10 +774,10 @@ function helpPayload(teacher_id) {
 async function sendRequests(ids) {
   if (!ids.length) return msg($('bulkMsg'), 'Tap "Suggest teachers for me" first.', false);
   if (!token) { msg($('bulkMsg'), 'Please register or sign in first — it takes one minute.', false); setTimeout(() => { location.href = 'register'; }, 900); return; }
-  let sent = 0; let firstErr = '';
-  for (const id of ids) { try { await api('/api/requests', { method: 'POST', body: JSON.stringify(helpPayload(id)) }); sent++; } catch (e) { if (!firstErr) firstErr = e.message; } }
+  let sent = 0; let firstErr = ''; let firstGid = '';
+  for (const id of ids) { try { const d = await api('/api/requests', { method: 'POST', body: JSON.stringify(helpPayload(id)) }); sent++; if (!firstGid && d.request) firstGid = d.request.gid; } catch (e) { if (!firstErr) firstErr = e.message; } }
   msg($('bulkMsg'), sent ? `✅ Request sent to ${sent} teacher(s). See it in the teacher tab under My classes below — when a teacher accepts, you can confirm payment there.` + (firstErr ? ` (${ids.length - sent} could not be sent: ${firstErr})` : '') : 'Could not send: ' + (firstErr || 'please sign in and try again.'), !!sent);
-  if (sent) { clearHelpDraft(); landInTeacherTab(ids[0]); }
+  if (sent) { clearHelpDraft(); landInTeacherTab(ids[0], firstGid); }
 }
 window.sendToAll = () => sendRequests(suggestedIds);
 window.sendToTop = n => sendRequests(suggestedIds.slice(0, n));
@@ -807,7 +807,7 @@ window.requestTeacher = async id => {
     const paidNote = d.request.pay_with === 'time' ? `Paid with time credit (${fmtMins(Math.round((Number(d.request.hours) || 1) * 60))})` : `Amount: BDT ${d.request.amount_bdt}`;
     msg($('reqMsg'), `✅ Request sent to the teacher. GID: ${d.request.gid} · ${paidNote} · Status: Pending — see it in the teacher tab under My classes below.`);
     clearHelpDraft();
-    landInTeacherTab(id);
+    landInTeacherTab(id, d.request.gid);
   } catch (e) { msg($('reqMsg'), e.message, false); }
 };
 /* When a request was sent (created_at is UTC in the database) and how
@@ -831,7 +831,13 @@ function timeUntil(s) {
 /* Full per-request workflow, shown under every request card — the
    student's card and the teacher's received-request card both carry
    the whole journey with the current step marked. */
-function workflowHtml(r, mine) {
+/* Interactive flow chart (12 Dec 2026): every step belongs to the
+   student, the teacher, microedu, or both. You can only open YOUR
+   parts — the other side's parts and microedu's parts stay locked
+   (view only). Deleting the whole task stays outside the chart and
+   is always available to both sides. */
+function workflowHtml(r, mine, act) {
+  act = act || {};
   const T = mine === 'teacher';
   const isMoney = r.pay_with !== 'time' && Number(r.amount_bdt) > 0;
   const isTime = r.pay_with === 'time';
@@ -849,20 +855,42 @@ function workflowHtml(r, mine) {
   const inWindow = !isNaN(start) && now >= open && now <= end && ['Confirm', 'Ongoing'].includes(r.status);
   const ended = sessionEnded(r);
   const fmtT = ts => isNaN(ts) ? '' : new Date(ts).toLocaleString(curLang() === 'bn' ? 'bn-BD' : 'en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  const btnRow = list => (list && list.length) ? `<p style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 2px">${list.join('')}</p>` : '';
   const steps = [];
-  steps.push({ label: T ? L({ en: 'Request received', bn: 'রিকোয়েস্ট পেয়েছেন' }) : L({ en: 'Request sent', bn: 'রিকোয়েস্ট পাঠানো' }), sub: fmtWhen(r.created_at), st: 'done' });
-  steps.push({ label: T ? L({ en: 'You accept', bn: 'আপনি রাজি হন' }) : L({ en: 'Teacher accepts', bn: 'শিক্ষক রাজি হন' }), sub: declined ? L({ en: 'Declined', bn: 'প্রত্যাখ্যান' }) : '', st: accepted ? 'done' : declined ? 'bad' : cancelled ? 'todo' : 'now' });
-  if (isMoney) steps.push({ label: T ? L({ en: 'Student pays (bKash)', bn: 'ছাত্র পেমেন্ট করেন (bKash)' }) : L({ en: 'Pay by bKash', bn: 'bKash-এ পেমেন্ট' }), sub: r.trxid ? 'TrxID ' + r.trxid : '', st: r.trxid ? 'done' : accepted && !cancelled ? 'now' : 'todo' });
-  else if (isTime) steps.push({ label: L({ en: 'Pay with time bank', bn: 'টাইম ব্যাংক দিয়ে পেমেন্ট' }), sub: '', st: verified ? 'done' : accepted && !cancelled ? 'now' : 'todo' });
-  else steps.push({ label: L({ en: 'Free class', bn: 'ফ্রি ক্লাস' }), sub: '', st: verified ? 'done' : accepted && !cancelled ? 'now' : 'todo' });
-  steps.push({ label: L({ en: 'microedu confirms', bn: 'microedu নিশ্চিত করে' }), sub: isMoney ? (verified ? L({ en: 'Payment verified', bn: 'পেমেন্ট যাচাই হয়েছে' }) : r.trxid ? L({ en: 'Verifying…', bn: 'যাচাই চলছে…' }) : '') : '', st: verified ? 'done' : isMoney && r.trxid ? 'now' : 'todo' });
-  steps.push({ label: L({ en: 'Class link opens', bn: 'ক্লাস লিংক খোলে' }), sub: fmtT(open), st: done || ended || inWindow ? 'done' : verified && !cancelled ? 'now' : 'todo' });
-  steps.push({ label: L({ en: 'Class session', bn: 'ক্লাস সেশন' }), sub: isNaN(start) ? '' : fmtT(start) + ' → ' + fmtT(end), st: done || ended ? 'done' : inWindow ? 'now' : 'todo' });
-  steps.push({ label: T ? L({ en: 'Student marks Done / refund', bn: 'ছাত্র Done / ফেরত চিহ্নিত করেন' }) : L({ en: 'Mark Done / refund', bn: 'Done / ফেরত চিহ্নিত করুন' }), sub: refunded ? L({ en: 'Refunded', bn: 'ফেরত হয়েছে' }) : '', st: done ? 'done' : refunded ? 'bad' : ended ? 'now' : 'todo' });
-  steps.push({ label: T ? L({ en: 'You are paid', bn: 'আপনি পেমেন্ট পান' }) : L({ en: 'Teacher is paid', bn: 'শিক্ষক পেমেন্ট পান' }), sub: done ? (isMoney ? 'BDT ' + r.amount_bdt : isTime ? L({ en: 'Time credited', bn: 'সময় জমা হয়েছে' }) : L({ en: 'Time credit earned', bn: 'টাইম ক্রেডিট পেয়েছেন' })) : '', st: done ? 'done' : refunded ? 'bad' : 'todo' });
+  steps.push({ owner: 'student', label: T ? L({ en: 'Request received', bn: 'রিকোয়েস্ট পেয়েছেন' }) : L({ en: 'Request sent', bn: 'রিকোয়েস্ট পাঠানো' }), sub: fmtWhen(r.created_at), st: 'done' });
+  steps.push({ owner: 'teacher', label: T ? L({ en: 'You accept', bn: 'আপনি রাজি হন' }) : L({ en: 'Teacher accepts', bn: 'শিক্ষক রাজি হন' }), sub: declined ? L({ en: 'Declined', bn: 'প্রত্যাখ্যান' }) : '', st: accepted ? 'done' : declined ? 'bad' : cancelled ? 'todo' : 'now', body: btnRow(act.accept) });
+  if (isMoney) steps.push({ owner: 'student', label: T ? L({ en: 'Student pays (bKash)', bn: 'ছাত্র পেমেন্ট করেন (bKash)' }) : L({ en: 'Pay by bKash', bn: 'bKash-এ পেমেন্ট' }), sub: r.trxid ? 'TrxID ' + r.trxid : '', st: r.trxid ? 'done' : accepted && !cancelled ? 'now' : 'todo', body: btnRow(act.pay) + (act.payBox || '') });
+  else if (isTime) steps.push({ owner: 'student', label: L({ en: 'Pay with time bank', bn: 'টাইম ব্যাংক দিয়ে পেমেন্ট' }), sub: '', st: verified ? 'done' : accepted && !cancelled ? 'now' : 'todo', body: btnRow(act.pay) });
+  else steps.push({ owner: 'student', label: L({ en: 'Free class', bn: 'ফ্রি ক্লাস' }), sub: '', st: verified ? 'done' : accepted && !cancelled ? 'now' : 'todo', body: btnRow(act.pay) });
+  steps.push({ owner: 'microedu', label: L({ en: 'microedu confirms', bn: 'microedu নিশ্চিত করে' }), sub: isMoney ? (verified ? L({ en: 'Payment verified', bn: 'পেমেন্ট যাচাই হয়েছে' }) : r.trxid ? L({ en: 'Verifying…', bn: 'যাচাই চলছে…' }) : '') : '', st: verified ? 'done' : isMoney && r.trxid ? 'now' : 'todo' });
+  steps.push({ owner: 'both', label: L({ en: 'Class link opens', bn: 'ক্লাস লিংক খোলে' }), sub: fmtT(open), st: done || ended || inWindow ? 'done' : verified && !cancelled ? 'now' : 'todo', body: btnRow(act.join) });
+  steps.push({ owner: 'both', label: L({ en: 'Class session', bn: 'ক্লাস সেশন' }), sub: isNaN(start) ? '' : fmtT(start) + ' → ' + fmtT(end), st: done || ended ? 'done' : inWindow ? 'now' : 'todo', body: btnRow(act.session) });
+  steps.push({ owner: 'student', label: T ? L({ en: 'Student marks Done / refund', bn: 'ছাত্র Done / ফেরত চিহ্নিত করেন' }) : L({ en: 'Mark Done / refund', bn: 'Done / ফেরত চিহ্নিত করুন' }), sub: refunded ? L({ en: 'Refunded', bn: 'ফেরত হয়েছে' }) : '', st: done ? 'done' : refunded ? 'bad' : ended ? 'now' : 'todo', body: (act.resolveLine || '') + btnRow(act.done) + (act.refundBox || '') });
+  steps.push({ owner: 'microedu', label: T ? L({ en: 'You are paid', bn: 'আপনি পেমেন্ট পান' }) : L({ en: 'Teacher is paid', bn: 'শিক্ষক পেমেন্ট পান' }), sub: done ? (isMoney ? 'BDT ' + r.amount_bdt : isTime ? L({ en: 'Time credited', bn: 'সময় জমা হয়েছে' }) : L({ en: 'Time credit earned', bn: 'টাইম ক্রেডিট পেয়েছেন' })) : '', st: done ? 'done' : refunded ? 'bad' : 'todo' });
+  const ownerTag = o => o === 'student' ? '🎓 ' + L({ en: "Student's part", bn: 'ছাত্রের অংশ' })
+    : o === 'teacher' ? '👩‍🏫 ' + L({ en: "Teacher's part", bn: 'শিক্ষকের অংশ' })
+    : o === 'both' ? '👥 ' + L({ en: 'Both', bn: 'দুজনেই' })
+    : '🏢 ' + L({ en: "microedu's part", bn: 'microedu-র অংশ' });
   const final = cancelled ? `<div class="wf-final">${refunded ? L({ en: 'Refunded in full', bn: 'সম্পূর্ণ ফেরত' }) : L({ en: 'Cancelled', bn: 'বাতিল হয়েছে' })}${r.refund_reason ? ' — ' + esc(r.refund_reason) : ''}</div>` : '';
-  return `<div class="wf">${steps.map(s => `<div class="wf-step ${s.st}"><span class="wf-dot">${s.st === 'done' ? '✓' : s.st === 'bad' ? '✕' : s.st === 'now' ? '●' : '○'}</span><span class="wf-lab">${s.label}</span>${s.sub ? `<span class="wf-sub">${esc(s.sub)}</span>` : ''}</div>`).join('')}${final}</div>`;
+  const html = steps.map(s => {
+    const mineStep = s.owner === 'both' || s.owner === mine;
+    const hasBody = !!(s.body && s.body.trim());
+    const openable = mineStep && hasBody;
+    const isOpen = openable && s.st === 'now';
+    return `<div class="wf-step ${s.st}${openable ? ' openable' : ''}${isOpen ? ' open' : ''}${!mineStep ? ' locked' : ''}">
+      <div class="wf-head"${openable ? ' onclick="wfToggle(this)" role="button" tabindex="0"' : ''}>
+        <span class="wf-dot">${s.st === 'done' ? '✓' : s.st === 'bad' ? '✕' : s.st === 'now' ? '●' : '○'}</span>
+        <span class="wf-lab">${s.label}</span>
+        <span class="wf-owner">${ownerTag(s.owner)}${!mineStep ? ' 🔒' : ''}</span>
+        ${s.sub ? `<span class="wf-sub">${esc(s.sub)}</span>` : ''}
+        ${openable ? '<span class="wf-chev">▾</span>' : ''}
+      </div>
+      ${hasBody ? `<div class="wf-body">${s.body}</div>` : ''}
+    </div>`;
+  }).join('');
+  return `<div class="wf"><p class="wf-title">🧭 ${L({ en: 'Flow chart — open only your parts', bn: 'ফ্লো চার্ট — শুধু আপনার অংশ খুলুন' })}</p>${html}${final}</div>`;
 }
+window.wfToggle = head => { const step = head.closest('.wf-step'); if (step) step.classList.toggle('open'); };
 /* ---------- dashboard activity flow: the member's live service as a
    6-step flow, shown only while an active service exists for this view.
    Every step is a link to where that stage lives, so the member can
@@ -1135,6 +1163,7 @@ function renderLearning(d) {
 function renderMine(d) {
     const render = (r, mine) => {
       const btns = [];
+      const stepBtns = { accept: [], pay: [], join: [], session: [], done: [] };
       const resp = r.teacher_response || 'Waiting';
       /* On hold: the student chose another teacher for this same help;
          these stay inactive for a day, then open again. */
@@ -1150,14 +1179,14 @@ function renderMine(d) {
             ? `<p><span class="escrow held">⏳ ${L({ en: 'Waiting for the teacher to accept', bn: 'শিক্ষকের রাজি হওয়ার অপেক্ষায়' })}</span></p>`
             : '';
       if (mine === 'teacher' && r.status === 'Pending' && resp === 'Waiting' && !held) {
-        btns.push(`<button class="btn btn-primary btn-sm" onclick="respondReq('${r.gid}','Accepted')">✅ ${L({ en: 'Accept — I will teach this', bn: 'রাজি — আমি পড়াব' })}</button>`);
-        btns.push(`<button class="btn btn-ghost btn-sm" onclick="respondReq('${r.gid}','Declined')">${L({ en: 'Decline', bn: 'রাজি নই' })}</button>`);
+        stepBtns.accept.push(`<button class="btn btn-primary btn-sm" onclick="respondReq('${r.gid}','Accepted')">✅ ${L({ en: 'Accept — I will teach this', bn: 'রাজি — আমি পড়াব' })}</button>`);
+        stepBtns.accept.push(`<button class="btn btn-ghost btn-sm" onclick="respondReq('${r.gid}','Declined')">${L({ en: 'Decline', bn: 'রাজি নই' })}</button>`);
       }
       /* Payment can only be confirmed after the teacher has accepted.
          Money classes go through the bKash box below (TrxID + microedu
          verification); free and time-bank classes confirm directly. */
       const isMoney = r.pay_with !== 'time' && Number(r.amount_bdt) > 0;
-      if (mine === 'student' && r.status === 'Pending' && resp === 'Accepted' && !isMoney) btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Confirm')">${L({ en: 'Confirm Payment', bn: 'পেমেন্ট নিশ্চিত করুন' })}</button>`);
+      if (mine === 'student' && r.status === 'Pending' && resp === 'Accepted' && !isMoney) stepBtns.pay.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Confirm')">${L({ en: 'Confirm Payment', bn: 'পেমেন্ট নিশ্চিত করুন' })}</button>`);
       let payBox = '';
       /* The bKash box shows until the payment is verified — including on
          bookings that reached Confirm under the old one-click flow, so a
@@ -1176,11 +1205,11 @@ function renderMine(d) {
       }
       /* Only the student moves the class forward (Start, then Mark Done —
          Done is what releases the held payment to the teacher). */
-      if (mine === 'student' && r.status === 'Confirm' && (!isMoney || Number(r.verified))) btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Ongoing')">▶️ ${L({ en: 'Start class', bn: 'ক্লাস শুরু করুন' })}</button>`);
-      if (mine === 'student' && (r.status === 'Ongoing' || (r.status === 'Confirm' && sessionEnded(r)))) btns.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Done')">✔️ ${L({ en: 'Mark Done', bn: 'শেষ হয়েছে' })}</button>`);
-      if (['Confirm', 'Ongoing'].includes(r.status) && (!isMoney || Number(r.verified) || r.status === 'Ongoing')) btns.push(`<button class="btn btn-orange btn-sm" onclick="joinClass('${r.gid}')">🎥 ${L({ en: 'Join Class', bn: 'ক্লাসে যোগ দিন' })}</button><a class="btn btn-ghost btn-sm" href="devicetest">📷 ${L({ en: 'Test camera & mic', bn: 'ক্যামেরা ও মাইক পরীক্ষা' })}</a>`);
-      if (['Confirm', 'Ongoing'].includes(r.status) && r.extension_status !== 'Requested') btns.push(`<button class="btn btn-ghost btn-sm" onclick="extendReq('${r.gid}')">⏱️ ${L({ en: 'Request +30 min', bn: '+৩০ মিনিট চান' })}</button>`);
-      if (mine === 'student' && r.escrow_status === 'Held' && r.status !== 'Done') btns.push(`<button class="btn btn-ghost btn-sm" onclick="toggleRefund('${r.gid}')">${isMoney ? L({ en: 'Problem? Refund with reason', bn: 'সমস্যা? কারণসহ ফেরত চান' }) : L({ en: 'Class problem? Cancel with reason', bn: 'ক্লাসে সমস্যা? কারণসহ বাতিল করুন' })}</button>`);
+      if (mine === 'student' && r.status === 'Confirm' && (!isMoney || Number(r.verified))) stepBtns.session.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Ongoing')">▶️ ${L({ en: 'Start class', bn: 'ক্লাস শুরু করুন' })}</button>`);
+      if (mine === 'student' && (r.status === 'Ongoing' || (r.status === 'Confirm' && sessionEnded(r)))) stepBtns.done.push(`<button class="btn btn-primary btn-sm" onclick="advance('${r.gid}','Done')">✔️ ${L({ en: 'Mark Done', bn: 'শেষ হয়েছে' })}</button>`);
+      if (['Confirm', 'Ongoing'].includes(r.status) && (!isMoney || Number(r.verified) || r.status === 'Ongoing')) stepBtns.join.push(`<button class="btn btn-orange btn-sm" onclick="joinClass('${r.gid}')">🎥 ${L({ en: 'Join Class', bn: 'ক্লাসে যোগ দিন' })}</button><a class="btn btn-ghost btn-sm" href="devicetest">📷 ${L({ en: 'Test camera & mic', bn: 'ক্যামেরা ও মাইক পরীক্ষা' })}</a>`);
+      if (['Confirm', 'Ongoing'].includes(r.status) && r.extension_status !== 'Requested') stepBtns.join.push(`<button class="btn btn-ghost btn-sm" onclick="extendReq('${r.gid}')">⏱️ ${L({ en: 'Request +30 min', bn: '+৩০ মিনিট চান' })}</button>`);
+      if (mine === 'student' && r.escrow_status === 'Held' && r.status !== 'Done') stepBtns.done.push(`<button class="btn btn-ghost btn-sm" onclick="toggleRefund('${r.gid}')">${isMoney ? L({ en: 'Problem? Refund with reason', bn: 'সমস্যা? কারণসহ ফেরত চান' }) : L({ en: 'Class problem? Cancel with reason', bn: 'ক্লাসে সমস্যা? কারণসহ বাতিল করুন' })}</button>`);
       const refundBox = (mine === 'student' && r.escrow_status === 'Held' && r.status !== 'Done')
         ? `<div class="refund-box hidden" id="refund-box-${esc(r.gid)}"><p><b>${esc(L({ en: 'Why do you want a refund?', bn: 'কেন ফেরত চান?' }))}</b> <span class="muted">${esc(L({ en: 'microedu and your teacher will see this reason.', bn: 'microedu ও আপনার শিক্ষক এই কারণটি দেখবেন।' }))}</span></p><p style="display:flex;gap:8px;flex-wrap:wrap"><input id="refund-reason-${esc(r.gid)}" placeholder="${esc(L({ en: 'e.g. Teacher did not join the class', bn: 'যেমন: শিক্ষক ক্লাসে যোগ দেননি' }))}" style="flex:1;min-width:180px"><button class="btn btn-primary btn-sm" type="button" onclick="submitRefund('${esc(r.gid)}')">${esc(L({ en: 'Send refund request', bn: 'ফেরতের অনুরোধ পাঠান' }))}</button></p></div>` : '';
       const resolveLine = (mine === 'student' && sessionEnded(r))
@@ -1214,56 +1243,37 @@ function renderMine(d) {
       const grp = mine === 'teacher' ? teacherGroup(r) : studentGroup(r);
       const liveNow = (r.status === 'Ongoing' || r.status === 'Confirm') && r.class_start && !sessionEnded(r) && Date.now() >= Date.parse(r.class_start) - 10 * 60000;
       const cardCls = r.status === 'Cancelled' ? 'st-cancel' : r.status === 'Done' ? 'st-done' : grp === 0 ? 'st-action' : liveNow ? 'st-live' : 'st-wait';
-      return `<div class="req-card ${cardCls}" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}${cdChip}${calLine ? '<br>' + calLine : ''}</p>${workflowHtml(r, mine)}${respLine}${holdLine}<p>${escrowLine(r)}</p>${resolveLine}${ext}${payBox}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}${refundBox}${mine === 'student' && ['Done', 'Cancelled'].includes(r.status) ? rebookBox(r) : ''}</div>`;
+      return `<div class="req-card ${cardCls}" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}${cdChip}${calLine ? '<br>' + calLine : ''}</p>${workflowHtml(r, mine, { accept: stepBtns.accept, pay: stepBtns.pay, join: stepBtns.join, session: stepBtns.session, done: stepBtns.done, payBox, refundBox, resolveLine })}${respLine}${holdLine}<p>${escrowLine(r)}</p>${ext}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}${mine === 'student' && ['Done', 'Cancelled'].includes(r.status) ? rebookBox(r) : ''}</div>`;
     };
     const studentEmpty = `<div class="empty-cta"><p>🎓 <b>${L({ en: 'No classes yet.', bn: 'এখনো কোনো ক্লাস নেই।' })}</b> ${L({ en: 'Tell us what you need help with — microedu will suggest the right teacher for you.', bn: 'কীসে সাহায্য দরকার বলুন — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করবে।' })}</p><p><button type="button" class="btn btn-primary" onclick="scrollToFind()">${L({ en: 'Find a teacher →', bn: 'শিক্ষক খুঁজুন →' })}</button></p></div>`;
     const teacherEmpty = `<div class="empty-cta"><p>📩 <b>${L({ en: 'No requests yet.', bn: 'এখনো কোনো রিকোয়েস্ট নেই।' })}</b> ${L({ en: 'Students find you through I Need Help — complete subjects and level help you appear in their suggestions.', bn: 'ছাত্ররা I Need Help দিয়ে আপনাকে খুঁজে পান — বিষয় ও লেভেল সম্পূর্ণ থাকলে সাজেশনে আসবেন।' })}</p><p><button class="btn btn-primary" type="button" onclick="editTeacherProfile()">${L({ en: 'Check my teacher profile', bn: 'আমার শিক্ষক প্রোফাইল দেখুন' })}</button></p></div>`;
-    /* Engagement sub-tabs (12 Dec 2026): one tab per teacher under
-       Student (max 3 cards), one tab per student under Teacher (no
-       limit). Each tab shows that person's step flow and all activity. */
+    /* Task sub-tabs (12 Dec 2026): every task has its own ID and its
+       own sub-tab — under Student for the student, under Teacher for
+       the teacher. The panel holds the task card with its flow chart;
+       deleting the tab deletes that task. */
     const engagementsHtml = (list, side, emptyHtml) => {
-      const idOf = r => side === 'student' ? r.teacher_id : r.student_id;
+      if (!list.length) return emptyHtml;
       const nameOf = r => side === 'student' ? (r.teacher_name || 'Teacher') : (r.student_name || 'A student');
-      const groups = new Map();
-      for (const r of list) {
-        const id = idOf(r);
-        if (!groups.has(id)) groups.set(id, { id, name: nameOf(r), rows: [] });
-        groups.get(id).rows.push(r);
-      }
-      const engs = [...groups.values()];
-      const active = e => e.rows.some(r => ['Pending', 'Confirm', 'Ongoing'].includes(r.status));
-      const needsMe = e => e.rows.some(r => (side === 'student' ? studentGroup(r) : teacherGroup(r)) === 0);
-      engs.sort((a, b) => (needsMe(b) - needsMe(a)) || (active(b) - active(a)) || (Math.max(...b.rows.map(r => r.id || 0)) - Math.max(...a.rows.map(r => r.id || 0))));
-      if (!engs.length) return emptyHtml;
-      let selId = null;
-      try { selId = Number(sessionStorage.getItem('microedu_eng_' + side)) || null; } catch (e) { /* ignore */ }
-      const sel = engs.find(e => e.id === selId) || engs[0];
-      const flowStrip = e => {
-        const rows = [...e.rows].sort((a, b) => (b.id || 0) - (a.id || 0));
-        const r = rows.find(x => ['Pending', 'Confirm', 'Ongoing'].includes(x.status)) || rows[0];
-        if (!r) return '';
-        const cur = flowStage(r);
-        const lang = curLang();
-        return `<div class="eng-flow"><p class="muted">${esc(L({ en: 'Step flow', bn: 'ধাপের প্রবাহ' }))} · ${esc(r.subject)} — ${esc(r.topic)}</p><div class="flow-steps">` +
-          FLOW_STEPS.map((st, i) => `<span class="flow-step ${i < cur ? 'done' : i === cur ? 'now' : ''}"><span class="flow-n">${i + 1}</span><span>${i < cur ? '✓ ' : i === cur ? '● ' : ''}${esc(st[lang])}</span></span>`).join('<span class="flow-arrow">→</span>') +
-          `</div></div>`;
-      };
-      const bar = `<div class="eng-bar" role="tablist">` + engs.map(e => {
-        const nActive = e.rows.filter(r => ['Pending', 'Confirm', 'Ongoing'].includes(r.status)).length;
-        return `<button type="button" role="tab" class="eng-tab${e.id === sel.id ? ' sel' : ''}" onclick="selectEng('${side}', ${e.id})"><span class="eng-ava">${esc((e.name || '?').trim().charAt(0).toUpperCase())}</span><span class="eng-name">${esc(e.name)}</span>${needsMe(e) ? '<span class="eng-dot" title="Needs you"></span>' : ''}${nActive ? `<span class="eng-count">${nActive}</span>` : ''}</button>`;
-      }).join('') + `</div>`;
+      const groupOf = side === 'student' ? studentGroup : teacherGroup;
+      const tasks = [...list].sort((a, b) =>
+        (groupOf(a) - groupOf(b)) ||
+        ((['Pending', 'Confirm', 'Ongoing'].includes(b.status) ? 1 : 0) - (['Pending', 'Confirm', 'Ongoing'].includes(a.status) ? 1 : 0)) ||
+        ((b.id || 0) - (a.id || 0)));
+      let selGid = null;
+      try { selGid = sessionStorage.getItem('microedu_task_' + side); } catch (e) { /* ignore */ }
+      const sel = tasks.find(r => r.gid === selGid) || tasks[0];
+      const activeTeachers = new Set(list.filter(r => ['Pending', 'Confirm', 'Ongoing'].includes(r.status)).map(r => r.teacher_id)).size;
       const head = side === 'student'
-        ? `<div class="eng-head"><b>${esc(L({ en: 'My teachers', bn: 'আমার শিক্ষক' }))} (${engs.filter(active).length}/3)</b><span class="muted">${esc(L({ en: 'One tab per teacher — delete a tab to free a card.', bn: 'প্রতি শিক্ষকের জন্য একটি ট্যাব — কার্ড খালি করতে ট্যাব মুছুন।' }))}</span><button type="button" class="btn btn-primary btn-sm" onclick="scrollToFind()">${esc(L({ en: '＋ Find a teacher', bn: '＋ শিক্ষক খুঁজুন' }))}</button></div>`
-        : `<div class="eng-head"><b>${esc(L({ en: 'My students', bn: 'আমার ছাত্র' }))} (${engs.length})</b><span class="muted">${esc(L({ en: 'One tab per student — no limit.', bn: 'প্রতি ছাত্রের জন্য একটি ট্যাব — কোনো সীমা নেই।' }))}</span></div>`;
+        ? `<div class="eng-head"><b>${esc(L({ en: 'My tasks', bn: 'আমার কাজ' }))} (${tasks.length})</b><span class="muted">${esc(L({ en: 'My teachers', bn: 'আমার শিক্ষক' }))} (${activeTeachers}/3) · ${esc(L({ en: 'One sub-tab per task — delete a task anytime.', bn: 'প্রতি কাজের জন্য একটি সাব-ট্যাব — যেকোনো সময় কাজ মুছুন।' }))}</span><button type="button" class="btn btn-primary btn-sm" onclick="scrollToFind()">${esc(L({ en: '＋ Find a teacher', bn: '＋ শিক্ষক খুঁজুন' }))}</button></div>`
+        : `<div class="eng-head"><b>${esc(L({ en: 'My tasks', bn: 'আমার কাজ' }))} (${tasks.length})</b><span class="muted">${esc(L({ en: 'One sub-tab per task — no limit. Delete a task anytime.', bn: 'প্রতি কাজের জন্য একটি সাব-ট্যাব — কোনো সীমা নেই। যেকোনো সময় কাজ মুছুন।' }))}</span></div>`;
+      const bar = `<div class="eng-bar" role="tablist">` + tasks.map(r => {
+        const needsMe = groupOf(r) === 0 && ['Pending', 'Confirm', 'Ongoing'].includes(r.status);
+        return `<button type="button" role="tab" class="eng-tab${r.gid === sel.gid ? ' sel' : ''}" onclick="selectTask('${side}', '${esc(r.gid)}')" title="${esc(nameOf(r))} · ${esc(r.subject)} — ${esc(r.topic)}"><span class="eng-ava">${esc((nameOf(r) || '?').trim().charAt(0).toUpperCase())}</span><span class="eng-name">${esc(r.gid)}</span><span class="eng-sub">${esc(r.subject)}</span>${needsMe ? '<span class="eng-dot" title="Needs you"></span>' : ''}</button>`;
+      }).join('') + `</div>`;
       const panel = `<div class="eng-panel">
-        <div class="eng-panel-head"><h4>${side === 'student' ? '👩‍🏫' : '🎓'} ${esc(sel.name)}</h4>
-        <button type="button" class="btn btn-ghost btn-sm btn-danger" onclick="deleteTabUi('${side}', ${sel.id}, '${esc(sel.name).replace(/'/g, "\\'")}')">🗑 ${esc(L({ en: 'Delete this tab', bn: 'এই ট্যাব মুছুন' }))}</button></div>
-        ${flowStrip(sel)}
-        ${groupedHtml(sel.rows, side === 'student' ? studentGroup : teacherGroup,
-          side === 'student'
-            ? [{ en: '⏰ Needs you now', bn: '⏰ এখনই আপনার কাজ' }, { en: '📅 Upcoming & waiting', bn: '📅 আসন্ন ও অপেক্ষায়' }, { en: '✅ Finished — your archive', bn: '✅ শেষ হয়েছে — আপনার আর্কাইভ' }]
-            : [{ en: '🆕 Waiting for your answer', bn: '🆕 আপনার উত্তরের অপেক্ষায়' }, { en: '🎥 Teach now', bn: '🎥 এখনই পড়ান' }, { en: '📅 Upcoming classes', bn: '📅 আসন্ন ক্লাস' }, { en: '✅ Finished — your archive', bn: '✅ শেষ হয়েছে — আপনার আর্কাইভ' }],
-          r => render(r, side), '')}
+        <div class="eng-panel-head"><h4>${side === 'student' ? '👩‍🏫' : '🎓'} ${esc(nameOf(sel))} <span class="muted">· ${esc(L({ en: 'Task ID', bn: 'কাজের আইডি' }))} ${esc(sel.gid)}</span></h4>
+        <button type="button" class="btn btn-ghost btn-sm btn-danger" onclick="deleteTaskUi('${esc(sel.gid)}')">🗑 ${esc(L({ en: 'Delete this task', bn: 'এই কাজটি মুছুন' }))}</button></div>
+        ${render(sel, side)}
       </div>`;
       return head + bar + panel;
     };
@@ -1404,8 +1414,8 @@ window.goToReq = (ev, gid) => {
   if (lastMineData) {
     const tRow = (lastMineData.asTeacher || []).find(r => r.gid === gid);
     const sRow = (lastMineData.asStudent || []).find(r => r.gid === gid);
-    if (tRow) { try { sessionStorage.setItem('microedu_eng_teacher', String(tRow.student_id)); } catch (e) { /* ignore */ } showTab('teacher'); renderMine(lastMineData); }
-    else if (sRow) { try { sessionStorage.setItem('microedu_eng_student', String(sRow.teacher_id)); } catch (e) { /* ignore */ } showTab('student'); renderMine(lastMineData); }
+    if (tRow) { try { sessionStorage.setItem('microedu_task_teacher', String(gid)); } catch (e) { /* ignore */ } showTab('teacher'); renderMine(lastMineData); }
+    else if (sRow) { try { sessionStorage.setItem('microedu_task_student', String(gid)); } catch (e) { /* ignore */ } showTab('student'); renderMine(lastMineData); }
   }
   setTimeout(() => {
     const el = document.getElementById('req-' + gid);
@@ -1520,14 +1530,18 @@ window.scrollToFind = () => {
 };
 /* After selecting a teacher, land in that teacher's new sub-tab where
    the sent request shows (12 Dec 2026). */
-function landInTeacherTab(teacherId) {
-  try { sessionStorage.setItem('microedu_eng_student', String(teacherId)); } catch (e) { /* ignore */ }
+function landInTeacherTab(teacherId, gid) {
+  try { sessionStorage.setItem('microedu_eng_student', String(teacherId)); if (gid) sessionStorage.setItem('microedu_task_student', String(gid)); } catch (e) { /* ignore */ }
   showTab('student');
   loadMine();
   setTimeout(() => { const el = $('myReqCard'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 500);
 }
 window.selectEng = (side, id) => {
   try { sessionStorage.setItem('microedu_eng_' + side, String(id)); } catch (e) { /* ignore */ }
+  if (lastMineData) renderMine(lastMineData);
+};
+window.selectTask = (side, gid) => {
+  try { sessionStorage.setItem('microedu_task_' + side, String(gid)); } catch (e) { /* ignore */ }
   if (lastMineData) renderMine(lastMineData);
 };
 window.advance = async (gid, status) => { cardBusy(gid); try { await api('/api/payments/confirm', { method: 'POST', body: JSON.stringify({ gid, status }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
