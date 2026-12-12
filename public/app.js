@@ -1188,8 +1188,10 @@ function renderMine(d) {
       /* Manual remove: a student can withdraw a still-pending request;
          finished cards can be removed from this member's own dashboard
          (the record stays with microedu for wallet/rating history). */
-      if (mine === 'student' && r.status === 'Pending' && !(r.trxid && !Number(r.verified) && !Number(r.rejected))) btns.push(`<button class="btn btn-ghost btn-sm" onclick="cancelReq('${r.gid}')">✖ ${L({ en: 'Cancel request', bn: 'রিকোয়েস্ট বাতিল করুন' })}</button>`);
-      if (['Done', 'Cancelled'].includes(r.status)) btns.push(`<button class="btn btn-ghost btn-sm" onclick="hideReq('${r.gid}')">🗑 ${L({ en: 'Remove from my dashboard', bn: 'আমার ড্যাশবোর্ড থেকে সরান' })}</button>`);
+      /* Delete task at any moment (12 Dec 2026) — replaces the old
+         cancel/remove pair: live bookings cancel with refund, finished
+         classes leave your view. Either side, any status. */
+      btns.push(`<button class="btn btn-ghost btn-sm btn-danger" onclick="deleteTaskUi('${r.gid}')">🗑 ${L({ en: 'Delete task', bn: 'কাজটি মুছুন' })}</button>`);
       if (mine === 'student' && ['Done', 'Cancelled'].includes(r.status)) btns.push(`<button class="btn btn-primary btn-sm" onclick="toggleRebook('${r.gid}')">🔁 ${L({ en: 'Book again', bn: 'আবার বুক করুন' })}</button>`);
       /* One-tap rating after Done (2.2): stars right on the request card
          — tap a rating, one optional line, submit once. A rating already
@@ -1216,15 +1218,59 @@ function renderMine(d) {
     };
     const studentEmpty = `<div class="empty-cta"><p>🎓 <b>${L({ en: 'No classes yet.', bn: 'এখনো কোনো ক্লাস নেই।' })}</b> ${L({ en: 'Tell us what you need help with — microedu will suggest the right teacher for you.', bn: 'কীসে সাহায্য দরকার বলুন — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করবে।' })}</p><p><a class="btn btn-primary" href="help">${L({ en: 'Find a teacher →', bn: 'শিক্ষক খুঁজুন →' })}</a></p></div>`;
     const teacherEmpty = `<div class="empty-cta"><p>📩 <b>${L({ en: 'No requests yet.', bn: 'এখনো কোনো রিকোয়েস্ট নেই।' })}</b> ${L({ en: 'Students find you through I Need Help — complete subjects and level help you appear in their suggestions.', bn: 'ছাত্ররা I Need Help দিয়ে আপনাকে খুঁজে পান — বিষয় ও লেভেল সম্পূর্ণ থাকলে সাজেশনে আসবেন।' })}</p><p><button class="btn btn-primary" type="button" onclick="editTeacherProfile()">${L({ en: 'Check my teacher profile', bn: 'আমার শিক্ষক প্রোফাইল দেখুন' })}</button></p></div>`;
-    setHtml('myRequests', groupedHtml(
+    /* Engagement sub-tabs (12 Dec 2026): one tab per teacher under
+       Student (max 3 cards), one tab per student under Teacher (no
+       limit). Each tab shows that person's step flow and all activity. */
+    const engagementsHtml = (list, side, emptyHtml) => {
+      const idOf = r => side === 'student' ? r.teacher_id : r.student_id;
+      const nameOf = r => side === 'student' ? (r.teacher_name || 'Teacher') : (r.student_name || 'A student');
+      const groups = new Map();
+      for (const r of list) {
+        const id = idOf(r);
+        if (!groups.has(id)) groups.set(id, { id, name: nameOf(r), rows: [] });
+        groups.get(id).rows.push(r);
+      }
+      const engs = [...groups.values()];
+      const active = e => e.rows.some(r => ['Pending', 'Confirm', 'Ongoing'].includes(r.status));
+      const needsMe = e => e.rows.some(r => (side === 'student' ? studentGroup(r) : teacherGroup(r)) === 0);
+      engs.sort((a, b) => (needsMe(b) - needsMe(a)) || (active(b) - active(a)) || (Math.max(...b.rows.map(r => r.id || 0)) - Math.max(...a.rows.map(r => r.id || 0))));
+      if (!engs.length) return emptyHtml;
+      let selId = null;
+      try { selId = Number(sessionStorage.getItem('microedu_eng_' + side)) || null; } catch (e) { /* ignore */ }
+      const sel = engs.find(e => e.id === selId) || engs[0];
+      const flowStrip = e => {
+        const rows = [...e.rows].sort((a, b) => (b.id || 0) - (a.id || 0));
+        const r = rows.find(x => ['Pending', 'Confirm', 'Ongoing'].includes(x.status)) || rows[0];
+        if (!r) return '';
+        const cur = flowStage(r);
+        const lang = curLang();
+        return `<div class="eng-flow"><p class="muted">${esc(L({ en: 'Step flow', bn: 'ধাপের প্রবাহ' }))} · ${esc(r.subject)} — ${esc(r.topic)}</p><div class="flow-steps">` +
+          FLOW_STEPS.map((st, i) => `<span class="flow-step ${i < cur ? 'done' : i === cur ? 'now' : ''}"><span class="flow-n">${i + 1}</span><span>${i < cur ? '✓ ' : i === cur ? '● ' : ''}${esc(st[lang])}</span></span>`).join('<span class="flow-arrow">→</span>') +
+          `</div></div>`;
+      };
+      const bar = `<div class="eng-bar" role="tablist">` + engs.map(e => {
+        const nActive = e.rows.filter(r => ['Pending', 'Confirm', 'Ongoing'].includes(r.status)).length;
+        return `<button type="button" role="tab" class="eng-tab${e.id === sel.id ? ' sel' : ''}" onclick="selectEng('${side}', ${e.id})"><span class="eng-ava">${esc((e.name || '?').trim().charAt(0).toUpperCase())}</span><span class="eng-name">${esc(e.name)}</span>${needsMe(e) ? '<span class="eng-dot" title="Needs you"></span>' : ''}${nActive ? `<span class="eng-count">${nActive}</span>` : ''}</button>`;
+      }).join('') + `</div>`;
+      const head = side === 'student'
+        ? `<div class="eng-head"><b>${esc(L({ en: 'My teachers', bn: 'আমার শিক্ষক' }))} (${engs.filter(active).length}/3)</b><span class="muted">${esc(L({ en: 'One tab per teacher — delete a tab to free a card.', bn: 'প্রতি শিক্ষকের জন্য একটি ট্যাব — কার্ড খালি করতে ট্যাব মুছুন।' }))}</span><a class="btn btn-primary btn-sm" href="help">${esc(L({ en: '＋ Find a teacher', bn: '＋ শিক্ষক খুঁজুন' }))}</a></div>`
+        : `<div class="eng-head"><b>${esc(L({ en: 'My students', bn: 'আমার ছাত্র' }))} (${engs.length})</b><span class="muted">${esc(L({ en: 'One tab per student — no limit.', bn: 'প্রতি ছাত্রের জন্য একটি ট্যাব — কোনো সীমা নেই।' }))}</span></div>`;
+      const panel = `<div class="eng-panel">
+        <div class="eng-panel-head"><h4>${side === 'student' ? '👩‍🏫' : '🎓'} ${esc(sel.name)}</h4>
+        <button type="button" class="btn btn-ghost btn-sm btn-danger" onclick="deleteTabUi('${side}', ${sel.id}, '${esc(sel.name).replace(/'/g, "\\'")}')">🗑 ${esc(L({ en: 'Delete this tab', bn: 'এই ট্যাব মুছুন' }))}</button></div>
+        ${flowStrip(sel)}
+        ${groupedHtml(sel.rows, side === 'student' ? studentGroup : teacherGroup,
+          side === 'student'
+            ? [{ en: '⏰ Needs you now', bn: '⏰ এখনই আপনার কাজ' }, { en: '📅 Upcoming & waiting', bn: '📅 আসন্ন ও অপেক্ষায়' }, { en: '✅ Finished — your archive', bn: '✅ শেষ হয়েছে — আপনার আর্কাইভ' }]
+            : [{ en: '🆕 Waiting for your answer', bn: '🆕 আপনার উত্তরের অপেক্ষায়' }, { en: '🎥 Teach now', bn: '🎥 এখনই পড়ান' }, { en: '📅 Upcoming classes', bn: '📅 আসন্ন ক্লাস' }, { en: '✅ Finished — your archive', bn: '✅ শেষ হয়েছে — আপনার আর্কাইভ' }],
+          r => render(r, side), '')}
+      </div>`;
+      return head + bar + panel;
+    };
+    setHtml('myRequests', engagementsHtml(
       d.asStudent.filter(r => !(r.status === 'Pending' && r.on_hold_until && new Date(r.on_hold_until) > new Date())),
-      studentGroup,
-      [{ en: '⏰ Needs you now', bn: '⏰ এখনই আপনার কাজ' }, { en: '📅 Upcoming & waiting', bn: '📅 আসন্ন ও অপেক্ষায়' }, { en: '✅ Finished — your archive', bn: '✅ শেষ হয়েছে — আপনার আর্কাইভ' }],
-      r => render(r, 'student'), studentEmpty));
-    setHtml('teacherReqs', groupedHtml(
-      d.asTeacher, teacherGroup,
-      [{ en: '🆕 Waiting for your answer', bn: '🆕 আপনার উত্তরের অপেক্ষায়' }, { en: '🎥 Teach now', bn: '🎥 এখনই পড়ান' }, { en: '📅 Upcoming classes', bn: '📅 আসন্ন ক্লাস' }, { en: '✅ Finished — your archive', bn: '✅ শেষ হয়েছে — আপনার আর্কাইভ' }],
-      r => render(r, 'teacher'), teacherEmpty));
+      'student', studentEmpty));
+    setHtml('teacherReqs', engagementsHtml(d.asTeacher, 'teacher', teacherEmpty));
     const clearBtn = `<p style="text-align:right"><button class="btn btn-ghost btn-sm" type="button" onclick="hideFinished()">🗑 ${L({ en: 'Remove all finished from my view', bn: 'শেষ হওয়া সব আমার ভিউ থেকে সরান' })}</button></p>`;
     if (d.asStudent.some(r => ['Done', 'Cancelled'].includes(r.status))) $('myRequests').innerHTML += clearBtn;
     if (d.asTeacher.some(r => ['Done', 'Cancelled'].includes(r.status))) $('teacherReqs').innerHTML += clearBtn;
@@ -1242,13 +1288,13 @@ function renderMine(d) {
     loadWallet();
 }
 /* ---------- dashboard view toggle: As Student / As Teacher ---------- */
-/* ---------- dashboard layout: Profile left, Student/Teacher flip ----------
-   Two columns (user rule 6 Dec 2026): the Profile column is always
-   open on the left — profile, do-now banner, admin card, checklist,
-   time bank and feedback live there. The right column flips between
-   Student and Teacher; the Teacher side appears only for members who
-   completed a teacher profile — nobody is marked teacher or student
-   anywhere. On phones the columns stack, profile first. */
+/* ---------- dashboard: 3 tabs — Profile / Student / Teacher ----------
+   User rule (12 Dec 2026): three tabs. Profile holds the member's
+   profile, banner, admin card, checklist, time bank and feedback.
+   Student holds up to 3 teacher cards, each a sub-tab with its step
+   flow and all activity. Teacher holds one sub-tab per student who
+   was accepted, with no limit. The Teacher tab appears only after a
+   teacher profile is completed; nobody is marked teacher/student. */
 function isTeacherReady() { return !!(window.myCv && Number(window.myCv.teacher_ready || 0)); }
 function teacherTabVisible() {
   if (isTeacherReady()) return true;
@@ -1258,38 +1304,34 @@ function currentTab() {
   let t = 'student';
   try { t = localStorage.getItem('microedu_dash_tab') || 'student'; } catch (e) { /* ignore */ }
   if (t === 'teacher' && !teacherTabVisible()) t = 'student';
-  if (t !== 'teacher') t = 'student';
+  if (!['profile', 'student', 'teacher'].includes(t)) t = 'student';
   return t;
 }
 function applyTabs() {
   if (!$('dashMain')) return;
   const tab = currentTab();
   const show = (id, yes) => { const el = $(id); if (el) el.classList.toggle('hidden', !yes); };
+  show('tabProfile', tab === 'profile');
   show('tabStudent', tab === 'student');
   show('tabTeacher', tab === 'teacher');
   show('tabBtnTeacher', teacherTabVisible());
   const sel = (id, yes) => { const el = $(id); if (el) el.classList.toggle('sel', yes); };
+  sel('tabBtnProfile', tab === 'profile');
   sel('tabBtnStudent', tab === 'student');
   sel('tabBtnTeacher', tab === 'teacher');
-  /* Inside the Teacher side the teacher profile card is always
-     present; the summary/form choice is handled by showTeacherForm. */
   show('teacherCard', true);
-  renderFlow(lastMineData);
   renderBanner(lastMineData);
 }
 window.showTab = name => {
-  if (name === 'profile') { scrollToProfile(); return; }
   if (name === 'teacher' && !teacherTabVisible()) name = 'student';
   try { localStorage.setItem('microedu_dash_tab', name); } catch (e) { /* ignore */ }
-  try { localStorage.setItem('microedu_dash_view', name); } catch (e) { /* ignore */ }
+  if (name === 'student' || name === 'teacher') { try { localStorage.setItem('microedu_dash_view', name); } catch (e) { /* ignore */ } }
   applyTabs();
 };
-window.scrollToProfile = () => {
-  const el = $('profileCol') || $('profileBox');
-  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-};
+window.scrollToProfile = () => showTab('profile');
 function applyDashView() { applyTabs(); }
 window.setDashView = v => showTab(v === 'teacher' ? 'teacher' : 'student');
+on('tabBtnProfile', 'onclick', () => showTab('profile'));
 on('tabBtnStudent', 'onclick', () => showTab('student'));
 on('tabBtnTeacher', 'onclick', () => showTab('teacher'));
 /* Profile tab card: the doorway to teaching. Teachers get a shortcut
@@ -1354,19 +1396,23 @@ document.addEventListener('click', e => {
    from. Clicks on buttons inside the notification do their own job. */
 window.goToReq = (ev, gid) => {
   if (ev && ev.target && ev.target.closest('button, a, input')) return;
-  /* Open the tab that holds this request first (Teacher tab for
-     requests to me, Student tab for my classes). */
+  /* Open the main tab and the teacher/student sub-tab that hold this
+     request first, then scroll to the card. */
   if (lastMineData) {
-    const asT = (lastMineData.asTeacher || []).some(r => r.gid === gid);
-    showTab(asT ? 'teacher' : 'student');
+    const tRow = (lastMineData.asTeacher || []).find(r => r.gid === gid);
+    const sRow = (lastMineData.asStudent || []).find(r => r.gid === gid);
+    if (tRow) { try { sessionStorage.setItem('microedu_eng_teacher', String(tRow.student_id)); } catch (e) { /* ignore */ } showTab('teacher'); renderMine(lastMineData); }
+    else if (sRow) { try { sessionStorage.setItem('microedu_eng_student', String(sRow.teacher_id)); } catch (e) { /* ignore */ } showTab('student'); renderMine(lastMineData); }
   }
-  const el = document.getElementById('req-' + gid);
-  if (!el) return;
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  el.classList.remove('flash');
-  void el.offsetWidth;
-  el.classList.add('flash');
-  setTimeout(() => el.classList.remove('flash'), 2800);
+  setTimeout(() => {
+    const el = document.getElementById('req-' + gid);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.remove('flash');
+    void el.offsetWidth;
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 2800);
+  }, 60);
 };
 /* While an action runs, its card's buttons lock and show ⏳ — a click
    never looks ignored, and double-clicks cannot double-send. */
@@ -1449,6 +1495,25 @@ window.submitRefund = async gid => {
 window.cancelReq = async gid => { if (!confirm(L({ en: 'Cancel this request? The teacher will be told.', bn: 'এই রিকোয়েস্টটি বাতিল করবেন? শিক্ষককে জানানো হবে।' }))) return; cardBusy(gid); try { await api('/api/requests/cancel', { method: 'POST', body: JSON.stringify({ gid }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
 window.hideReq = async gid => { cardBusy(gid); try { await api('/api/requests/hide', { method: 'POST', body: JSON.stringify({ gid }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
 window.hideFinished = async () => { if (!confirm(L({ en: 'Remove all finished classes from your view? microedu keeps the records.', bn: 'শেষ হওয়া সব ক্লাস আপনার ভিউ থেকে সরাবেন? রেকর্ড microedu-র কাছে থাকবে।' }))) return; try { await api('/api/requests/hide-finished', { method: 'POST' }); loadMine(); } catch (e) { alert(e.message); } };
+/* Delete a task at any moment (12 Dec 2026): live bookings cancel and
+   held money is refunded to the student; finished classes just leave
+   your view. The other side is always told. */
+window.deleteTaskUi = async gid => {
+  if (!confirm(L({ en: 'Delete this task? If money is held with microedu it will be refunded to the student in full. The other person will be told.', bn: 'এই কাজটি মুছে ফেলবেন? microedu-র কাছে টাকা ধরা থাকলে ছাত্রকে পুরো ফেরত দেওয়া হবে। অপরজনকে জানানো হবে।' }))) return;
+  cardBusy(gid);
+  try { await api('/api/requests/delete', { method: 'POST', body: JSON.stringify({ gid }) }); loadMine(); }
+  catch (e) { cardBusy(gid, false); alert(e.message); }
+};
+/* Delete a whole teacher/student tab with all its tasks. */
+window.deleteTabUi = async (side, counterpartId, name) => {
+  if (!confirm(L({ en: 'Delete the whole tab for ' + name + '? All its tasks will be removed; live bookings cancel and held money is refunded to the student.', bn: name + '-এর পুরো ট্যাবটি মুছে ফেলবেন? সব কাজ সরিয়ে দেওয়া হবে; চলমান বুকিং বাতিল হবে ও ধরা টাকা ছাত্রকে ফেরত যাবে।' }))) return;
+  try { await api('/api/engagements/delete', { method: 'POST', body: JSON.stringify({ counterpart_id: counterpartId, as: side }) }); loadMine(); }
+  catch (e) { alert(e.message); }
+};
+window.selectEng = (side, id) => {
+  try { sessionStorage.setItem('microedu_eng_' + side, String(id)); } catch (e) { /* ignore */ }
+  if (lastMineData) renderMine(lastMineData);
+};
 window.advance = async (gid, status) => { cardBusy(gid); try { await api('/api/payments/confirm', { method: 'POST', body: JSON.stringify({ gid, status }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
 /* Teacher answers a request from "Requests to me" in their dashboard. */
 window.respondReq = async (gid, response) => {
@@ -1869,6 +1934,7 @@ const BN = {
   lblAddress: 'ঠিকানা *', phAddress: 'জেলা, বিভাগ',
   tabProfile: '👤 প্রোফাইল', tabStudent: '🎓 ছাত্র', tabTeacher: '👩‍🏫 শিক্ষক',
   ts1: 'যাচাইকৃত শিক্ষক CV', ts2: 'নিরাপদ বিকাশ পেমেন্ট — ক্লাস শেষ না হওয়া পর্যন্ত ধরে রাখা হয়', ts3: 'কোনো সমস্যা হলে পুরো টাকা ফেরত', ts4: 'ফ্রি পড়ান, ফ্রি শেখার সময় অর্জন করুন',
+  helpThreeRule: 'একসঙ্গে সর্বোচ্চ ৩ জন শিক্ষকের কাছে শিখতে পারবেন — প্রতি শিক্ষকের জন্য ড্যাশবোর্ডে একটি ট্যাব থাকবে। নতুন শিক্ষক বেছে নিতে যেকোনো সময় ট্যাব মুছে ফেলুন।',
   lblAvail: 'কোন কোন দিন পড়াতে পারবেন', phAvail: 'সন্ধ্যা ৬টা – রাত ১০টা',
   availFrom: 'থেকে', availTo: 'পর্যন্ত',
   sortLbl: 'সাজান:', sortMatch: 'সেরা মিল', sortRate: 'সবচেয়ে কম রেট', sortRating: 'সর্বোচ্চ রেটিং', sortClasses: 'সবচেয়ে বেশি ক্লাস শেষ',

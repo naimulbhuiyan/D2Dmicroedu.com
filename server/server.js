@@ -137,6 +137,32 @@ function clearSiblingHolds(r) {
   db.prepare("UPDATE tuition_requests SET on_hold_until=NULL WHERE student_id=? AND subject=? AND topic=? AND gid<>? AND status='Pending'")
     .run(r.student_id, r.subject, r.topic, r.gid);
 }
+/* Delete a task at any moment (mirrors the Worker, 12 Dec 2026). */
+function deleteTask(me, r, reason) {
+  const iAmStudent = r.student_id === me.id;
+  const hideCol = iAmStudent ? 'hidden_student' : 'hidden_teacher';
+  if (['Done', 'Cancelled'].includes(r.status)) {
+    db.prepare('UPDATE tuition_requests SET ' + hideCol + '=1 WHERE gid=?').run(r.gid);
+    return { cancelled: false, refunded: false, hidden: true };
+  }
+  const pay = db.prepare('SELECT * FROM payments WHERE gid=? ORDER BY id DESC LIMIT 1').get(r.gid);
+  let refunded = false;
+  if (pay && pay.escrow_status === 'Held' && Number(r.amount_bdt) > 0) {
+    db.prepare("UPDATE payments SET escrow_status='Refunded', refund_reason=? WHERE gid=?")
+      .run(reason || ('Deleted by ' + (iAmStudent ? 'student' : 'teacher')), r.gid);
+    refunded = true;
+  } else if (pay && pay.trxid && !Number(pay.verified) && !Number(pay.rejected)) {
+    db.prepare('UPDATE payments SET rejected=1 WHERE gid=?').run(r.gid);
+    if (me.id !== 1) notify(1, '⚠️ A class with an unverified bKash payment was deleted (' + r.subject + ' · ' + r.topic + ', GID ' + r.gid + ', TrxID ' + pay.trxid + '). Please refund the student.', r.gid);
+  }
+  db.prepare("UPDATE tuition_requests SET status='Cancelled', " + hideCol + '=1 WHERE gid=?').run(r.gid);
+  const otherId = iAmStudent ? r.teacher_id : r.student_id;
+  notify(otherId, '🗑️ ' + me.name + ' deleted this task (' + r.subject + ' · ' + r.topic + ').' +
+    (refunded ? ' The held payment was refunded to the student in full.' : '') + (reason ? ' Reason: ' + reason : ''), r.gid);
+  if (refunded && me.id !== 1) notify(1, '↩️ A deleted task refunded held money (' + r.subject + ' · ' + r.topic + ', GID ' + r.gid + ').', r.gid);
+  clearSiblingHolds(r);
+  return { cancelled: true, refunded, hidden: true };
+}
 /* Completion gate (mirrors the Worker): after a session's time is over,
    the student must mark Done or refund with a reason before creating new
    requests or attending other classes. */
@@ -488,6 +514,27 @@ const routes = {
     const t = db.prepare('SELECT * FROM registered_people WHERE id=?').get(b.teacher_id);
     const cv = t ? cvOf(t.id) : null;
     if (!t || !cv || !cv.teacher_ready) return send(res,404,{error:'Teacher not found'});
+    /* Teacher-card rules (mirrors the Worker, 12 Dec 2026): max 3
+       teachers at a time; class times never overlap for a student. */
+    const activeRows = db.prepare("SELECT teacher_id, class_start, hours FROM tuition_requests WHERE student_id=? AND status IN ('Pending','Confirm','Ongoing') AND COALESCE(hidden_student,0)=0").all(me.id);
+    const activeTeachers = [...new Set(activeRows.map(x => x.teacher_id))];
+    if (!activeTeachers.includes(t.id) && activeTeachers.length >= 3) {
+      return send(res,403,{error:'You already have 3 teachers. Delete one teacher tab in your dashboard first, then select a new teacher.', teacher_limit:3});
+    }
+    const newStart = b.class_start ? Date.parse(b.class_start) : NaN;
+    if (!Number.isNaN(newStart)) {
+      const newHours = Number(b.hours) > 0 ? Number(b.hours) : 0.5;
+      const newEnd = newStart + newHours * 3600 * 1000;
+      for (const x of activeRows) {
+        if (!x.class_start) continue;
+        const s0 = Date.parse(x.class_start);
+        if (Number.isNaN(s0)) continue;
+        const e0 = s0 + (Number(x.hours) || 0.5) * 3600 * 1000;
+        if (newStart < e0 && s0 < newEnd) {
+          return send(res,403,{error:'You already have a class at this time. A student cannot meet two teachers at the same time — please pick another time.', time_overlap:true});
+        }
+      }
+    }
     const pricing = cv.pricing_type ? cv.pricing_type : 'hourly';
     let rate = Number(cv.rate_bdt_per_hour)||0;
     if (pricing==='hourly' && !rate) rate = 500;
@@ -712,6 +759,35 @@ const routes = {
     notify(r.teacher_id, '✖ The student cancelled this request (' + r.subject + ' · ' + r.topic + ').', r.gid);
     clearSiblingHolds(r);
     send(res,200,{request: stripLink(db.prepare('SELECT * FROM tuition_requests WHERE gid=?').get(r.gid)), cancelled:true});
+  },
+  /* Delete one task at any moment (mirrors the Worker). */
+  'POST /api/requests/delete': async (req,res) => {
+    const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
+    const b = await body(req);
+    const r = db.prepare('SELECT * FROM tuition_requests WHERE gid=?').get(b.gid||'');
+    if (!r) return send(res,404,{error:'Request not found'});
+    if (r.student_id !== me.id && r.teacher_id !== me.id && me.id !== 1) return send(res,403,{error:'This task is not yours'});
+    const out = deleteTask(me.id === 1 && r.student_id !== 1 && r.teacher_id !== 1 ? { id: r.student_id, name: me.name } : me, r, String(b.reason||'').trim());
+    return send(res,200,{ok:true, ...out});
+  },
+  /* Delete a whole teacher/student tab (mirrors the Worker). */
+  'POST /api/engagements/delete': async (req,res) => {
+    const me = auth(req); if(!me) return send(res,401,{error:'Sign in required'});
+    const b = await body(req);
+    const otherId = Number(b.counterpart_id) || 0;
+    const asTeacher = b.as === 'teacher';
+    if (!otherId || otherId === me.id) return send(res,400,{error:'counterpart_id required'});
+    const rows = db.prepare(asTeacher
+      ? 'SELECT * FROM tuition_requests WHERE teacher_id=? AND student_id=?'
+      : 'SELECT * FROM tuition_requests WHERE student_id=? AND teacher_id=?').all(me.id, otherId);
+    if (!rows.length) return send(res,404,{error:'No tasks with this person'});
+    let cancelled = 0, refunded = 0;
+    for (const r of rows) {
+      const out = deleteTask(me, r, String(b.reason||'').trim());
+      if (out.cancelled) cancelled++;
+      if (out.refunded) refunded++;
+    }
+    return send(res,200,{ok:true, tasks:rows.length, cancelled, refunded});
   },
   /* Remove a finished card from the member's own dashboard (record kept). */
   'POST /api/requests/hide': async (req,res) => {

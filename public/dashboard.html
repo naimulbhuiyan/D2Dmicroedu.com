@@ -68,8 +68,12 @@
       </div>
 
       <div id="dashMain" class="hidden">
-      <div class="dash-grid">
-      <div class="dash-col-profile" id="profileCol">
+      <div class="dash-tabs" id="dashTabs" role="tablist">
+        <button type="button" id="tabBtnProfile" role="tab"><span data-i18n="tabProfile">👤 Profile</span></button>
+        <button type="button" id="tabBtnStudent" role="tab" class="sel"><span data-i18n="tabStudent">🎓 Student</span> <span class="tog-badge hidden" id="togStudentBadge"></span></button>
+        <button type="button" id="tabBtnTeacher" role="tab" class="hidden"><span data-i18n="tabTeacher">👩‍🏫 Teacher</span> <span class="tog-badge hidden" id="togTeacherBadge"></span></button>
+      </div>
+      <div id="tabProfile" class="tab-panel hidden">
         <div id="profileBox" class="hidden">
           <div class="profile-top">
             <div>
@@ -152,22 +156,11 @@
           <div class="msg" id="fMsg"></div>
       </div>
       </div>
-      <div class="dash-col-main">
-      <div class="dash-tabs" id="dashTabs" role="tablist">
-        <button type="button" id="tabBtnStudent" role="tab" class="sel"><span data-i18n="tabStudent">🎓 Student</span> <span class="tog-badge hidden" id="togStudentBadge"></span></button>
-        <button type="button" id="tabBtnTeacher" role="tab" class="hidden"><span data-i18n="tabTeacher">👩‍🏫 Teacher</span> <span class="tog-badge hidden" id="togTeacherBadge"></span></button>
-      </div>
       <div id="tabStudent" class="tab-panel">
         <div class="card narrow hidden" id="learningCard"></div>
         <div class="card my-requests-card" id="myReqCard">
         <h3 data-i18n="myReqTitle">🎓 My classes</h3>
         <div id="myRequests"></div>
-      </div>
-        <div class="card hidden" id="flowCard">
-        <h3>🔄 <span data-i18n="flowTitle">My activity flow</span></h3>
-        <p class="muted" id="flowFor"></p>
-        <div class="flow-steps" id="flowSteps"></div>
-        <p class="flow-links"><a href="activity" data-i18n="flowFull">See the full activity flow →</a> &nbsp;·&nbsp; <a href="#myReqCard" id="flowAllLink" data-i18n="flowAllReq">All my requests →</a></p>
       </div>
       </div>
       <div id="tabTeacher" class="tab-panel hidden">
@@ -223,8 +216,6 @@
           <p><button class="btn btn-primary" id="wBtn" data-i18n="withdrawBtn">Withdraw</button></p>
           <div class="msg" id="wMsg"></div>
         </div>
-      </div>
-      </div>
       </div>
       </div>
     </div>

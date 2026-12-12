@@ -772,3 +772,29 @@ footer{background:linear-gradient(165deg,#07333c,#082228 55%,#0b0e11)}
   .stat b{font-size:34px}
   .card{padding:22px}
 }
+
+/* ---------- engagement sub-tabs: teacher cards / student tabs (12 Dec 2026) ---------- */
+.eng-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:4px 0 14px}
+.eng-head b{font-size:17px;color:var(--ink)}
+.eng-head .btn{margin-left:auto}
+.eng-bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.eng-tab{display:inline-flex;align-items:center;gap:9px;font:inherit;font-weight:700;font-size:15px;color:var(--ink);background:#fff;border:1.5px solid var(--border);border-radius:999px;padding:7px 16px 7px 8px;cursor:pointer;transition:.16s;max-width:100%}
+.eng-tab:hover{border-color:var(--teal);transform:translateY(-1px)}
+.eng-tab.sel{background:linear-gradient(135deg,#1095a6,var(--teal-dark));border-color:transparent;color:#fff;box-shadow:0 8px 18px rgba(13,130,145,.26)}
+.eng-ava{width:30px;height:30px;flex:none;border-radius:50%;background:var(--teal-soft);color:var(--teal-dark);display:inline-flex;align-items:center;justify-content:center;font-weight:800}
+.eng-tab.sel .eng-ava{background:rgba(255,255,255,.22);color:#fff}
+.eng-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.eng-dot{width:9px;height:9px;flex:none;border-radius:50%;background:var(--orange);box-shadow:0 0 0 3px rgba(249,115,22,.22)}
+.eng-count{background:var(--orange-soft);color:var(--orange-dark);border-radius:999px;font-size:12px;font-weight:800;padding:1px 8px}
+.eng-tab.sel .eng-count{background:rgba(255,255,255,.25);color:#fff}
+.eng-panel{border-top:1px dashed var(--border);padding-top:16px}
+.eng-panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.eng-panel-head h4{font-size:19px}
+.eng-flow{background:#f7fbfb;border:1px solid var(--border);border-radius:14px;padding:12px 16px;margin-bottom:16px}
+.eng-flow .flow-steps{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.btn-danger{color:#b42318}
+.btn-danger:hover{border-color:#e5a49e;color:#b42318;background:#fdf3f2}
+@media (max-width:760px){
+  .eng-head .btn{margin-left:0}
+  .eng-tab{font-size:14px}
+}

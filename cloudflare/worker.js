@@ -435,6 +435,40 @@ async function clearSiblingHolds(db, r) {
     .bind(r.student_id, r.subject, r.topic, r.gid).run();
 }
 
+/* Delete a task at any moment (user rule, 12 Dec 2026): either the
+   student or the teacher can delete a request in any state. A finished
+   class is only hidden from the deleter's view (record kept). A live
+   booking is cancelled; money still held with microedu is refunded to
+   the student in full. Time credit moves only at Done, so a cancelled
+   time class needs no return. The other side is always told. */
+async function deleteTask(db, me, r, reason) {
+  const iAmStudent = r.student_id === me.id;
+  const hideCol = iAmStudent ? 'hidden_student' : 'hidden_teacher';
+  if (['Done', 'Cancelled'].includes(r.status)) {
+    await db.prepare('UPDATE tuition_requests SET ' + hideCol + '=1 WHERE gid=?').bind(r.gid).run();
+    return { cancelled: false, refunded: false, hidden: true };
+  }
+  const pay = await db.prepare('SELECT * FROM payments WHERE gid=? ORDER BY id DESC LIMIT 1').bind(r.gid).first();
+  let refunded = false;
+  if (pay && pay.escrow_status === 'Held' && Number(r.amount_bdt) > 0) {
+    await db.prepare("UPDATE payments SET escrow_status='Refunded', refund_reason=? WHERE gid=?")
+      .bind(reason || ('Deleted by ' + (iAmStudent ? 'student' : 'teacher')), r.gid).run();
+    refunded = true;
+  } else if (pay && pay.trxid && !Number(pay.verified) && !Number(pay.rejected)) {
+    /* Payment submitted but not yet verified: mark it rejected so the
+       admin queue clears; microedu refunds the bKash money manually. */
+    await db.prepare('UPDATE payments SET rejected=1 WHERE gid=?').bind(r.gid).run();
+    if (me.id !== 1) await notify(db, 1, '⚠️ A class with an unverified bKash payment was deleted (' + r.subject + ' · ' + r.topic + ', GID ' + r.gid + ', TrxID ' + pay.trxid + '). Please refund the student.', r.gid);
+  }
+  await db.prepare("UPDATE tuition_requests SET status='Cancelled', " + hideCol + "=1 WHERE gid=?").bind(r.gid).run();
+  const otherId = iAmStudent ? r.teacher_id : r.student_id;
+  await notify(db, otherId, '🗑️ ' + me.name + ' deleted this task (' + r.subject + ' · ' + r.topic + ').' +
+    (refunded ? ' The held payment was refunded to the student in full.' : '') + (reason ? ' Reason: ' + reason : ''), r.gid);
+  if (refunded && me.id !== 1) await notify(db, 1, '↩️ A deleted task refunded held money (' + r.subject + ' · ' + r.topic + ', GID ' + r.gid + ').', r.gid);
+  await clearSiblingHolds(db, r);
+  return { cancelled: true, refunded, hidden: true };
+}
+
 /* Completion gate (user rule, 3 Dec 2026): after a session's time is
    over, the student must close it — mark Done, or refund with a reason.
    Until then they cannot create new requests or attend other classes.
@@ -895,6 +929,30 @@ const routes = {
     const t = await db.prepare('SELECT * FROM registered_people WHERE id=?').bind(b.teacher_id).first();
     const cv = t ? await cvOf(db, t.id) : null;
     if (!t || !cv || !cv.teacher_ready) return send({ error: 'Teacher not found' }, 404);
+    /* Teacher-card rules (user, 12 Dec 2026): a student learns with at
+       most 3 teachers at a time — each selected teacher is one card/tab
+       under the Student tab. A 4th teacher needs a tab deleted first.
+       And a student never meets two teachers at the same time: class
+       times cannot overlap, with the same or a different teacher. */
+    const activeRows = (await db.prepare("SELECT teacher_id, class_start, hours FROM tuition_requests WHERE student_id=? AND status IN ('Pending','Confirm','Ongoing') AND COALESCE(hidden_student,0)=0").bind(me.id).all()).results;
+    const activeTeachers = [...new Set(activeRows.map(x => x.teacher_id))];
+    if (!activeTeachers.includes(t.id) && activeTeachers.length >= 3) {
+      return send({ error: 'You already have 3 teachers. Delete one teacher tab in your dashboard first, then select a new teacher.', teacher_limit: 3 }, 403);
+    }
+    const newStart = b.class_start ? Date.parse(b.class_start) : NaN;
+    if (!Number.isNaN(newStart)) {
+      const newHours = Number(b.hours) > 0 ? Number(b.hours) : 0.5;
+      const newEnd = newStart + newHours * 3600 * 1000;
+      for (const x of activeRows) {
+        if (!x.class_start) continue;
+        const s0 = Date.parse(x.class_start);
+        if (Number.isNaN(s0)) continue;
+        const e0 = s0 + (Number(x.hours) || 0.5) * 3600 * 1000;
+        if (newStart < e0 && s0 < newEnd) {
+          return send({ error: 'You already have a class at this time. A student cannot meet two teachers at the same time — please pick another time.', time_overlap: true }, 403);
+        }
+      }
+    }
     const pricing = cv.pricing_type ? cv.pricing_type : 'hourly';
     let rate = Number(cv.rate_bdt_per_hour) || 0;
     if (pricing === 'hourly' && !rate) rate = 500;
@@ -1179,6 +1237,64 @@ const routes = {
   /* Remove a finished (Done/Cancelled) card from the member's own
      dashboard. The record itself stays — microedu keeps it for wallet
      and rating history; only this member's view hides it. */
+  /* Delete one task at any moment — student or teacher, any status.
+     Live bookings cancel (held money refunded); finished classes are
+     hidden from the deleter's dashboard. */
+  'POST /api/requests/delete': async (request, db) => {
+    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
+    const b = await body(request);
+    const r = await db.prepare('SELECT * FROM tuition_requests WHERE gid=?').bind(b.gid || '').first();
+    if (!r) return send({ error: 'Request not found' }, 404);
+    if (r.student_id !== me.id && r.teacher_id !== me.id && me.id !== 1) return send({ error: 'This task is not yours' }, 403);
+    const out = await deleteTask(db, me.id === 1 && r.student_id !== 1 && r.teacher_id !== 1 ? { id: r.student_id, name: me.name } : me, r, String(b.reason || '').trim());
+    return send({ ok: true, ...out }, 200);
+  },
+
+  /* Delete a whole teacher/student tab: every task with that person is
+     removed from the deleter's dashboard; live bookings cancel with
+     refund. Frees one of the student's 3 teacher cards. */
+  'POST /api/engagements/delete': async (request, db) => {
+    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
+    const b = await body(request);
+    const otherId = Number(b.counterpart_id) || 0;
+    const asTeacher = b.as === 'teacher';
+    if (!otherId || otherId === me.id) return send({ error: 'counterpart_id required' }, 400);
+    const rows = (await db.prepare(asTeacher
+      ? 'SELECT * FROM tuition_requests WHERE teacher_id=? AND student_id=?'
+      : 'SELECT * FROM tuition_requests WHERE student_id=? AND teacher_id=?').bind(me.id, otherId).all()).results;
+    if (!rows.length) return send({ error: 'No tasks with this person' }, 404);
+    let cancelled = 0, refunded = 0;
+    for (const r of rows) {
+      const out = await deleteTask(db, me, r, String(b.reason || '').trim());
+      if (out.cancelled) cancelled++;
+      if (out.refunded) refunded++;
+    }
+    return send({ ok: true, tasks: rows.length, cancelled, refunded }, 200);
+  },
+
+  /* TEMPORARY (12 Dec 2026): one-time wipe of all previous task data +
+     test-bot removal, at the user's instruction. Removed next commit. */
+  'POST /api/admin/wipe-tasks': async (request, db) => {
+    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
+    if (me.id !== 1) return send({ error: 'microedu admin only' }, 403);
+    const before = {};
+    for (const tname of ['tuition_requests', 'payments', 'feedback_evaluation', 'wallet_entries', 'time_entries', 'class_problems', 'favourites', 'notifications', 'password_resets']) {
+      try { const c = await db.prepare('SELECT COUNT(*) AS n FROM ' + tname).first(); before[tname] = c ? c.n : 0; } catch (e) { before[tname] = 'n/a'; }
+    }
+    for (const tname of ['payments', 'feedback_evaluation', 'wallet_entries', 'time_entries', 'class_problems', 'favourites', 'notifications', 'password_resets', 'tuition_requests']) {
+      try { await db.prepare('DELETE FROM ' + tname).run(); } catch (e) { /* table may not exist on old DBs */ }
+    }
+    const bots = (await db.prepare("SELECT id FROM registered_people WHERE email LIKE '%.test'").all()).results;
+    for (const bot of bots) {
+      for (const q of [
+        'DELETE FROM sessions WHERE person_id=?', 'DELETE FROM subscriptions WHERE person_id=?',
+        'DELETE FROM cv_details WHERE person_id=?', 'DELETE FROM registered_people WHERE id=?',
+      ]) { try { await db.prepare(q).bind(bot.id).run(); } catch (e) { /* ignore */ } }
+    }
+    const left = await db.prepare('SELECT COUNT(*) AS n FROM tuition_requests').first();
+    return send({ ok: true, wiped: before, bots_removed: bots.length, requests_left: left ? left.n : 0 }, 200);
+  },
+
   'POST /api/requests/hide': async (request, db) => {
     const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
     const b = await body(request);
