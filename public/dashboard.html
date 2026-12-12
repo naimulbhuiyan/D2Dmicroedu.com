@@ -29,7 +29,6 @@
       <span class="brand-name">micro<span class="b-teal">edu</span><span class="b-orange">.com</span></span>
     </a>
     <nav class="nav">
-      <a href="help" data-i18n="navHelp">I Need Help</a>
       <a href="plans" data-i18n="navSub">Subscription</a>
     </nav>
     <div class="top-actions">
@@ -157,6 +156,78 @@
       </div>
       </div>
       <div id="tabStudent" class="tab-panel">
+        <div class="card narrow" id="findTeacherCard">
+          <h3 data-i18n="findTeacherTitle">🔍 Find a teacher</h3>
+          <p class="muted" data-i18n="findTeacherSub">Tell us what you need help with, select a teacher — your request is sent to the teacher and appears in a new tab under My classes below. You can learn with up to 3 teachers at a time, one task per teacher.</p>
+          <p class="muted hidden" id="findTeacherFull"><b data-i18n="findTeacherFull">You already have 3 teachers — delete a teacher tab below first, then select a new teacher.</b></p>
+          <div class="card request-card">
+        <h3 data-i18n="reqCardTitle">What do you need help with?</h3>
+        <div class="row">
+          <div><label data-i18n="lblLevel">Level</label><input id="qLevel" placeholder="e.g. Class 9"></div>
+          <div><label data-i18n="lblSubject">Subject</label><input id="qSubject" placeholder="e.g. Math"></div>
+        </div>
+        <p class="muted" style="margin:12px 0 6px" data-i18n="helpChipsLabel">Tap a subject — or type your own:</p>
+        <div class="chips" id="subjectChips">
+          <button type="button" class="chip" onclick="setSubject('Math')">Math · গণিত</button>
+          <button type="button" class="chip" onclick="setSubject('English')">English · ইংরেজি</button>
+          <button type="button" class="chip" onclick="setSubject('Statistics')">Statistics · পরিসংখ্যান</button>
+          <button type="button" class="chip" onclick="setSubject('Physics')">Physics · পদার্থবিজ্ঞান</button>
+          <button type="button" class="chip" onclick="setSubject('Chemistry')">Chemistry · রসায়ন</button>
+          <button type="button" class="chip" onclick="setSubject('Biology')">Biology · জীববিজ্ঞান</button>
+          <button type="button" class="chip" onclick="setSubject('ICT')">ICT · তথ্য প্রযুক্তি</button>
+          <button type="button" class="chip" onclick="setSubject('Accounting')">Accounting · হিসাববিজ্ঞান</button>
+        </div>
+        <div class="row">
+          <div><label data-i18n="lblChapter">Chapter</label><input id="qChapter" placeholder="e.g. Chapter 5"></div>
+          <div><label data-i18n="lblTopic">Topic</label><input id="qTopic" placeholder="e.g. Algebra — exam next week"></div>
+        </div>
+        <p class="muted" style="margin:8px 0 0" data-i18n="helpExample">Example: Class 9 Math, Chapter 5, Algebra — exam next week</p>
+        <p class="muted" style="margin:4px 0 0" data-i18n="helpWaiting">Teachers usually reply within a few hours. microedu finalises the class with both sides.</p>
+        <div class="row">
+          <div><label data-i18n="lblHours">Hours</label><input id="qHours" type="number" value="0.5" min="0.5" step="0.5"><small class="muted" data-i18n="hoursHint">30 minutes is a good session length — choose more if you need.</small></div>
+          <div><label data-i18n="lblYourTime">Your available time</label><input id="qTime" data-i18n-ph="phTime" placeholder="Today 7pm"></div>
+        </div>
+        <div class="row">
+          <div><label data-i18n="lblClassTime">Class date &amp; time</label><input id="qStart" type="datetime-local"></div>
+          <div><label>&nbsp;</label><p class="muted" style="margin:0" data-i18n="joinNote">The class link stays hidden — you and your teacher enter with the Join Class button, only at this time.</p></div>
+        </div>
+        <p class="total-line"><span data-i18n="estTotal">Estimated total:</span> <b id="qTotal">BDT 500</b> <span class="muted" data-i18n="estNote">(final amount uses your teacher's own rate)</span></p>
+        <p><button class="btn btn-orange btn-lg" type="button" id="suggestBtn" data-i18n="suggestBtn">✨ Suggest teachers for me</button></p>
+        <div class="msg" id="reqMsg"></div>
+      </div>
+
+      <h3 class="list-title hidden" id="suggestTitle" data-i18n="suggestTitle">Suggested for you</h3>
+      <div class="suggest-tools hidden" id="suggestTools">
+        <label><span data-i18n="sortLbl">Sort:</span> <select id="suggestSort">
+          <option value="match" data-i18n="sortMatch">Best match</option>
+          <option value="rate" data-i18n="sortRate">Lowest rate</option>
+          <option value="rating" data-i18n="sortRating">Highest rated</option>
+          <option value="classes" data-i18n="sortClasses">Most classes done</option>
+        </select></label>
+        <label class="tool-check"><input type="checkbox" id="fltFree"> <span data-i18n="fltFree">Free only</span></label>
+        <label class="tool-check"><input type="checkbox" id="fltTime"> <span data-i18n="fltTime">Accepts time</span></label>
+        <label class="tool-check"><input type="checkbox" id="fltToday"> <span data-i18n="fltToday">Available today</span></label>
+        <label class="tool-check"><input type="checkbox" id="fltFav"> <span data-i18n="fltFav">★ Favourites</span></label>
+      </div>
+      <div class="grid" id="suggestList"></div>
+
+      <div class="card hidden" id="suggestActions">
+        <h3>Send your request</h3>
+        <p class="muted">Your request goes to microedu — we finalize it from both sides and organize your meeting. There is no direct contact before that.</p>
+        <p style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-orange" type="button" onclick="sendToAll()">📨 Send to all suggested teachers</button>
+          <button class="btn btn-primary" type="button" onclick="sendToTop(3)">⭐ Send to top 3 (priority)</button>
+          <button class="btn btn-ghost" type="button" onclick="microeduChoose()">🤝 Let microedu choose for me</button>
+        </p>
+        <div class="msg" id="bulkMsg"></div>
+      </div>
+
+      <div class="card">
+        <h3>Know your teacher? Search by name</h3>
+        <div class="row"><div><label>Teacher's name</label><input id="tSearch" placeholder="Type part of a name — e.g. Sabrina"></div></div>
+        <div class="grid" id="searchList" style="margin-top:12px"></div>
+      </div>
+        </div>
         <div class="card narrow hidden" id="learningCard"></div>
         <div class="card my-requests-card" id="myReqCard">
         <h3 data-i18n="myReqTitle">🎓 My classes</h3>

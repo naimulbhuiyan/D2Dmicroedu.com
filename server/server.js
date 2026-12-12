@@ -517,6 +517,10 @@ const routes = {
     /* Teacher-card rules (mirrors the Worker, 12 Dec 2026): max 3
        teachers at a time; class times never overlap for a student. */
     const activeRows = db.prepare("SELECT teacher_id, class_start, hours FROM tuition_requests WHERE student_id=? AND status IN ('Pending','Confirm','Ongoing') AND COALESCE(hidden_student,0)=0").all(me.id);
+    /* One task per teacher at a time (mirrors the Worker, 12 Dec 2026). */
+    if (activeRows.some(x => x.teacher_id === t.id)) {
+      return send(res,403,{error:'You already have a running task with this teacher. Finish or delete that task first — then you can send a new request.', duplicate_active:true});
+    }
     const activeTeachers = [...new Set(activeRows.map(x => x.teacher_id))];
     if (!activeTeachers.includes(t.id) && activeTeachers.length >= 3) {
       return send(res,403,{error:'You already have 3 teachers. Delete one teacher tab in your dashboard first, then select a new teacher.', teacher_limit:3});

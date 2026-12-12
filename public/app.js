@@ -776,8 +776,8 @@ async function sendRequests(ids) {
   if (!token) { msg($('bulkMsg'), 'Please register or sign in first — it takes one minute.', false); setTimeout(() => { location.href = 'register'; }, 900); return; }
   let sent = 0; let firstErr = '';
   for (const id of ids) { try { await api('/api/requests', { method: 'POST', body: JSON.stringify(helpPayload(id)) }); sent++; } catch (e) { if (!firstErr) firstErr = e.message; } }
-  msg($('bulkMsg'), sent ? `✅ Request sent to ${sent} teacher(s). It is now in their dashboard — when a teacher accepts, you will see it in your dashboard and can confirm payment.` + (firstErr ? ` (${ids.length - sent} could not be sent: ${firstErr})` : '') : 'Could not send: ' + (firstErr || 'please sign in and try again.'), !!sent);
-  if (sent) { clearHelpDraft(); loadMine(); }
+  msg($('bulkMsg'), sent ? `✅ Request sent to ${sent} teacher(s). See it in the teacher tab under My classes below — when a teacher accepts, you can confirm payment there.` + (firstErr ? ` (${ids.length - sent} could not be sent: ${firstErr})` : '') : 'Could not send: ' + (firstErr || 'please sign in and try again.'), !!sent);
+  if (sent) { clearHelpDraft(); landInTeacherTab(ids[0]); }
 }
 window.sendToAll = () => sendRequests(suggestedIds);
 window.sendToTop = n => sendRequests(suggestedIds.slice(0, n));
@@ -805,9 +805,9 @@ window.requestTeacher = async id => {
   try {
     const d = await api('/api/requests', { method: 'POST', body: JSON.stringify(payload) });
     const paidNote = d.request.pay_with === 'time' ? `Paid with time credit (${fmtMins(Math.round((Number(d.request.hours) || 1) * 60))})` : `Amount: BDT ${d.request.amount_bdt}`;
-    msg($('reqMsg'), `Request sent to microedu. GID: ${d.request.gid} · ${paidNote} · Status: Pending — microedu finalizes it from both sides, then your meeting is organized. The class link stays hidden; use the Join Class button at class time.`);
+    msg($('reqMsg'), `✅ Request sent to the teacher. GID: ${d.request.gid} · ${paidNote} · Status: Pending — see it in the teacher tab under My classes below.`);
     clearHelpDraft();
-    loadMine();
+    landInTeacherTab(id);
   } catch (e) { msg($('reqMsg'), e.message, false); }
 };
 /* When a request was sent (created_at is UTC in the database) and how
@@ -1106,7 +1106,7 @@ function renderChecklist(d) {
   const hasAvail = !!(window.myCv && window.myCv.avail_days);
   const steps = [
     { done: hasPhoto, text: L({ en: 'Add your profile picture', bn: 'প্রোফাইল ছবি যোগ করুন' }), act: `<button class="btn btn-ghost btn-sm" type="button" onclick="scrollToProfile()">${esc(L({ en: 'Add photo', bn: 'ছবি যোগ করুন' }))}</button>` },
-    { done: hasClass, text: L({ en: 'Book your first class', bn: 'প্রথম ক্লাস বুক করুন' }), act: `<a class="btn btn-ghost btn-sm" href="help">${esc(L({ en: 'Find a teacher', bn: 'শিক্ষক খুঁজুন' }))}</a>` },
+    { done: hasClass, text: L({ en: 'Book your first class', bn: 'প্রথম ক্লাস বুক করুন' }), act: `<button type="button" class="btn btn-ghost btn-sm" onclick="scrollToFind()">${esc(L({ en: 'Find a teacher', bn: 'শিক্ষক খুঁজুন' }))}</button>` },
     { done: isTeacher && hasAvail, text: isTeacher ? L({ en: 'Set the days you can teach', bn: 'কোন কোন দিন পড়াতে পারবেন ঠিক করুন' }) : L({ en: 'Want to teach? Complete your teacher profile', bn: 'পড়াতে চান? শিক্ষক প্রোফাইল সম্পূর্ণ করুন' }), act: `<button class="btn btn-ghost btn-sm" type="button" onclick="editTeacherProfile()">${esc(L({ en: 'Teacher profile', bn: 'শিক্ষক প্রোফাইল' }))}</button>` },
   ];
   const allDone = steps.every(s => s.done);
@@ -1216,7 +1216,7 @@ function renderMine(d) {
       const cardCls = r.status === 'Cancelled' ? 'st-cancel' : r.status === 'Done' ? 'st-done' : grp === 0 ? 'st-action' : liveNow ? 'st-live' : 'st-wait';
       return `<div class="req-card ${cardCls}" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}${cdChip}${calLine ? '<br>' + calLine : ''}</p>${workflowHtml(r, mine)}${respLine}${holdLine}<p>${escrowLine(r)}</p>${resolveLine}${ext}${payBox}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}${refundBox}${mine === 'student' && ['Done', 'Cancelled'].includes(r.status) ? rebookBox(r) : ''}</div>`;
     };
-    const studentEmpty = `<div class="empty-cta"><p>🎓 <b>${L({ en: 'No classes yet.', bn: 'এখনো কোনো ক্লাস নেই।' })}</b> ${L({ en: 'Tell us what you need help with — microedu will suggest the right teacher for you.', bn: 'কীসে সাহায্য দরকার বলুন — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করবে।' })}</p><p><a class="btn btn-primary" href="help">${L({ en: 'Find a teacher →', bn: 'শিক্ষক খুঁজুন →' })}</a></p></div>`;
+    const studentEmpty = `<div class="empty-cta"><p>🎓 <b>${L({ en: 'No classes yet.', bn: 'এখনো কোনো ক্লাস নেই।' })}</b> ${L({ en: 'Tell us what you need help with — microedu will suggest the right teacher for you.', bn: 'কীসে সাহায্য দরকার বলুন — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করবে।' })}</p><p><button type="button" class="btn btn-primary" onclick="scrollToFind()">${L({ en: 'Find a teacher →', bn: 'শিক্ষক খুঁজুন →' })}</button></p></div>`;
     const teacherEmpty = `<div class="empty-cta"><p>📩 <b>${L({ en: 'No requests yet.', bn: 'এখনো কোনো রিকোয়েস্ট নেই।' })}</b> ${L({ en: 'Students find you through I Need Help — complete subjects and level help you appear in their suggestions.', bn: 'ছাত্ররা I Need Help দিয়ে আপনাকে খুঁজে পান — বিষয় ও লেভেল সম্পূর্ণ থাকলে সাজেশনে আসবেন।' })}</p><p><button class="btn btn-primary" type="button" onclick="editTeacherProfile()">${L({ en: 'Check my teacher profile', bn: 'আমার শিক্ষক প্রোফাইল দেখুন' })}</button></p></div>`;
     /* Engagement sub-tabs (12 Dec 2026): one tab per teacher under
        Student (max 3 cards), one tab per student under Teacher (no
@@ -1253,7 +1253,7 @@ function renderMine(d) {
         return `<button type="button" role="tab" class="eng-tab${e.id === sel.id ? ' sel' : ''}" onclick="selectEng('${side}', ${e.id})"><span class="eng-ava">${esc((e.name || '?').trim().charAt(0).toUpperCase())}</span><span class="eng-name">${esc(e.name)}</span>${needsMe(e) ? '<span class="eng-dot" title="Needs you"></span>' : ''}${nActive ? `<span class="eng-count">${nActive}</span>` : ''}</button>`;
       }).join('') + `</div>`;
       const head = side === 'student'
-        ? `<div class="eng-head"><b>${esc(L({ en: 'My teachers', bn: 'আমার শিক্ষক' }))} (${engs.filter(active).length}/3)</b><span class="muted">${esc(L({ en: 'One tab per teacher — delete a tab to free a card.', bn: 'প্রতি শিক্ষকের জন্য একটি ট্যাব — কার্ড খালি করতে ট্যাব মুছুন।' }))}</span><a class="btn btn-primary btn-sm" href="help">${esc(L({ en: '＋ Find a teacher', bn: '＋ শিক্ষক খুঁজুন' }))}</a></div>`
+        ? `<div class="eng-head"><b>${esc(L({ en: 'My teachers', bn: 'আমার শিক্ষক' }))} (${engs.filter(active).length}/3)</b><span class="muted">${esc(L({ en: 'One tab per teacher — delete a tab to free a card.', bn: 'প্রতি শিক্ষকের জন্য একটি ট্যাব — কার্ড খালি করতে ট্যাব মুছুন।' }))}</span><button type="button" class="btn btn-primary btn-sm" onclick="scrollToFind()">${esc(L({ en: '＋ Find a teacher', bn: '＋ শিক্ষক খুঁজুন' }))}</button></div>`
         : `<div class="eng-head"><b>${esc(L({ en: 'My students', bn: 'আমার ছাত্র' }))} (${engs.length})</b><span class="muted">${esc(L({ en: 'One tab per student — no limit.', bn: 'প্রতি ছাত্রের জন্য একটি ট্যাব — কোনো সীমা নেই।' }))}</span></div>`;
       const panel = `<div class="eng-panel">
         <div class="eng-panel-head"><h4>${side === 'student' ? '👩‍🏫' : '🎓'} ${esc(sel.name)}</h4>
@@ -1275,6 +1275,9 @@ function renderMine(d) {
     if (d.asStudent.some(r => ['Done', 'Cancelled'].includes(r.status))) $('myRequests').innerHTML += clearBtn;
     if (d.asTeacher.some(r => ['Done', 'Cancelled'].includes(r.status))) $('teacherReqs').innerHTML += clearBtn;
     lastMineData = d;
+    const activeTeacherCount = new Set(d.asStudent.filter(r => ['Pending', 'Confirm', 'Ongoing'].includes(r.status)).map(r => r.teacher_id)).size;
+    const fullNote = $('findTeacherFull');
+    if (fullNote) fullNote.classList.toggle('hidden', activeTeacherCount < 3);
     applyDashView();
     renderFlow(d);
     renderBanner(d);
@@ -1510,6 +1513,19 @@ window.deleteTabUi = async (side, counterpartId, name) => {
   try { await api('/api/engagements/delete', { method: 'POST', body: JSON.stringify({ counterpart_id: counterpartId, as: side }) }); loadMine(); }
   catch (e) { alert(e.message); }
 };
+window.scrollToFind = () => {
+  showTab('student');
+  const el = $('findTeacherCard');
+  if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+};
+/* After selecting a teacher, land in that teacher's new sub-tab where
+   the sent request shows (12 Dec 2026). */
+function landInTeacherTab(teacherId) {
+  try { sessionStorage.setItem('microedu_eng_student', String(teacherId)); } catch (e) { /* ignore */ }
+  showTab('student');
+  loadMine();
+  setTimeout(() => { const el = $('myReqCard'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 500);
+}
 window.selectEng = (side, id) => {
   try { sessionStorage.setItem('microedu_eng_' + side, String(id)); } catch (e) { /* ignore */ }
   if (lastMineData) renderMine(lastMineData);
@@ -1844,7 +1860,7 @@ window.crRefundGo = async gid => {
    way to know who is asking, so the help page sends the visitor to the
    sign-in page first and brings them back here after signing in. The
    typed form is saved as a draft first, so nothing is lost. */
-if ($('suggestBtn') && !token) {
+if ($('suggestBtn') && !token && !location.pathname.includes('dashboard')) {
   saveHelpDraft();
   setReturnTo(location.pathname + location.search);
   sessionStorage.setItem('microedu_after_login', 'help');
@@ -1934,6 +1950,9 @@ const BN = {
   lblAddress: 'ঠিকানা *', phAddress: 'জেলা, বিভাগ',
   tabProfile: '👤 প্রোফাইল', tabStudent: '🎓 ছাত্র', tabTeacher: '👩‍🏫 শিক্ষক',
   ts1: 'যাচাইকৃত শিক্ষক CV', ts2: 'নিরাপদ বিকাশ পেমেন্ট — ক্লাস শেষ না হওয়া পর্যন্ত ধরে রাখা হয়', ts3: 'কোনো সমস্যা হলে পুরো টাকা ফেরত', ts4: 'ফ্রি পড়ান, ফ্রি শেখার সময় অর্জন করুন',
+  findTeacherTitle: '🔍 শিক্ষক খুঁজুন',
+  findTeacherSub: 'কীসে সাহায্য দরকার বলুন, শিক্ষক বেছে নিন — আপনার রিকোয়েস্ট শিক্ষকের কাছে পাঠানো হবে এবং নিচে My classes-এ নতুন ট্যাবে দেখা যাবে। একসঙ্গে সর্বোচ্চ ৩ জন শিক্ষক, প্রতি শিক্ষকের কাছে একটি করে কাজ।',
+  findTeacherFull: 'আপনার ইতিমধ্যে ৩ জন শিক্ষক আছেন — প্রথমে নিচের একটি শিক্ষক ট্যাব মুছুন, তারপর নতুন শিক্ষক বেছে নিন।',
   helpThreeRule: 'একসঙ্গে সর্বোচ্চ ৩ জন শিক্ষকের কাছে শিখতে পারবেন — প্রতি শিক্ষকের জন্য ড্যাশবোর্ডে একটি ট্যাব থাকবে। নতুন শিক্ষক বেছে নিতে যেকোনো সময় ট্যাব মুছে ফেলুন।',
   lblAvail: 'কোন কোন দিন পড়াতে পারবেন', phAvail: 'সন্ধ্যা ৬টা – রাত ১০টা',
   availFrom: 'থেকে', availTo: 'পর্যন্ত',
@@ -1988,7 +2007,7 @@ const BN = {
   actT1: 'ভিজিটর এলেন', actD1: 'হোম পেজ · EN / বাংলা ভাষা বদল',
   actT2: 'রেজিস্টার বা সাইন ইন', actD2: 'নাম, ফোন, ইমেইল, পাসওয়ার্ড → মেম্বার আইডি · অথবা ইমেইল / মেম্বার আইডি দিয়ে সাইন ইন',
   actT3: 'পড়াতে চান?', actD3: 'পুরো শিক্ষক প্রোফাইল পূরণ করুন (সব CV তথ্য) → শিক্ষক প্রস্তুত',
-  actT4: 'শিক্ষার্থী: I Need Help', actD4: 'সাইন ইন লাগবে · লেভেল, বিষয়, টপিক',
+  actT4: 'শিক্ষার্থী: Student ট্যাবে শিক্ষক বেছে নিন', actD4: 'সাইন ইন লাগবে · লেভেল, বিষয়, টপিক',
   actT5: 'পরামর্শ', actD5: 'মিলে যাওয়া শিক্ষক, ঘণ্টাপ্রতি রেটসহ · সবাইকে পাঠান / সেরা ৩ / microedu বেছে দেবে / নাম দিয়ে খুঁজুন',
   actT6: 'শিক্ষককে জানানো হলো', actD6: 'বেল → ড্যাশবোর্ড “Requests to me” · রিকোয়েস্টে দেখা যায় কখন পাঠানো, ক্লাসের সময়, কতক্ষণ বাকি',
   actT7: 'শিক্ষক রাজি হলেন?', actD7: 'রাজি — অথবা না করলে শিক্ষার্থী অন্য শিক্ষক বেছে নেবেন',
@@ -2173,7 +2192,7 @@ function renderBottomNav() {
   const path = location.pathname.replace(/\/$/, '') || '/';
   const tabs = [
     { href: '/', icon: '🏠', label: { en: 'Home', bn: 'হোম' }, match: ['/'] },
-    { href: '/help', icon: '🎓', label: { en: 'Get Help', bn: 'সাহায্য নিন' }, match: ['/help'] },
+    { href: '/dashboard', icon: '🎓', label: { en: 'Find Teacher', bn: 'শিক্ষক খুঁজুন' }, match: ['/help'] },
     { href: '/dashboard', icon: '👤', label: { en: 'My Classes', bn: 'আমার ক্লাস' }, match: ['/dashboard', '/activity'] },
     { href: '/faq', icon: '❓', label: { en: 'FAQ', bn: 'জিজ্ঞাসা' }, match: ['/faq'] }
   ];
