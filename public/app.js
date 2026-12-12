@@ -1726,28 +1726,7 @@ async function loadToday() {
     el.innerHTML = `<div class="today-in"><span class="today-label">📅 ${esc(L({ en: 'Today on microedu', bn: 'আজ microedu-তে' }))}</span>${next ? `<span class="today-next"><b>${esc(next.subject)} — ${esc(next.topic)}</b> · ${esc(new Date(next.class_start).toLocaleString(curLang() === 'bn' ? 'bn-BD' : 'en-GB', { weekday: 'short', hour: 'numeric', minute: '2-digit' }))} <span class="cd-chip" data-cd-start="${Date.parse(next.class_start)}" data-cd-end="${Date.parse(next.class_start) + (Number(next.hours) || 0.5) * 3600000}">${esc(cdText(Date.parse(next.class_start), Date.parse(next.class_start) + (Number(next.hours) || 0.5) * 3600000))}</span></span>${joinable ? `<a class="btn btn-orange btn-sm" href="classroom?gid=${encodeURIComponent(next.gid)}">🎥 ${esc(L({ en: 'Join class', bn: 'ক্লাসে যোগ দিন' }))}</a>` : ''}` : ''}${actions ? `<a class="today-actions" href="dashboard">⏰ ${esc(L({ en: actions + ' thing' + (actions > 1 ? 's' : '') + ' need' + (actions > 1 ? '' : 's') + ' you', bn: actions + 'টি কাজ আপনার অপেক্ষায়' }))} →</a>` : ''}</div>`;
   } catch (e) { /* stay hidden */ }
 }
-/* Text-size toggle (A / A+): bigger text for easier reading, remembered. */
-function applyTextSize() {
-  let big = false;
-  try { big = localStorage.getItem('microedu_textsize') === 'big'; } catch (e) { /* ignore */ }
-  document.body.classList.toggle('big-text', big);
-  const b = $('textSizeBtn'); if (b) b.textContent = big ? 'A' : 'A+';
-}
-function addTextSizeToggle() {
-  const actions = document.querySelector('.top-actions');
-  if (!actions || $('textSizeBtn')) return;
-  const b = document.createElement('button');
-  b.type = 'button'; b.id = 'textSizeBtn'; b.className = 'btn btn-ghost btn-sm textsize-btn';
-  b.title = 'Bigger text / বড় লেখা';
-  b.onclick = () => {
-    let big = false;
-    try { big = localStorage.getItem('microedu_textsize') === 'big'; localStorage.setItem('microedu_textsize', big ? 'normal' : 'big'); } catch (e) { /* ignore */ }
-    applyTextSize();
-  };
-  actions.insertBefore(b, actions.firstChild);
-  applyTextSize();
-}
-function loadAll() { loadTeachers(); loadPeople(); loadStats(); loadMine(); loadToday(); addTextSizeToggle(); initDeviceTest(); restoreSession(); updateHeaderUser(); loadBranches(); restoreHelpDraft(); initHelpParams(); addPasswordToggles(); initClassroom(); }
+function loadAll() { loadTeachers(); loadPeople(); loadStats(); loadMine(); loadToday(); document.body.classList.remove('big-text'); try { localStorage.removeItem('microedu_textsize'); } catch (e) { /* ignore */ } initDeviceTest(); restoreSession(); updateHeaderUser(); loadBranches(); restoreHelpDraft(); initHelpParams(); addPasswordToggles(); initClassroom(); }
 
 /* ---------- password show/hide eye on every password field ---------- */
 function addPasswordToggles() {
@@ -2087,8 +2066,8 @@ function applyLang(lang) {
     else el.setAttribute('placeholder', val);
   }
   document.documentElement.lang = lang === 'bn' ? 'bn' : 'en';
-  $('langEn').classList.toggle('sel', lang !== 'bn');
-  $('langBn').classList.toggle('sel', lang === 'bn');
+  const lt = $('langToggle');
+  if (lt) lt.textContent = lang === 'bn' ? 'EN' : 'BN';
   localStorage.setItem('microedu_lang', lang);
   rerenderDynamic();
 }
@@ -2113,8 +2092,7 @@ function rerenderDynamic() {
   } catch (e) { /* page without these regions */ }
 }
 captureOriginals();
-$('langEn').onclick = () => applyLang('en');
-$('langBn').onclick = () => applyLang('bn');
+if ($('langToggle')) $('langToggle').onclick = () => applyLang(curLang() === 'bn' ? 'en' : 'bn');
 /* Default language (Decision B): remember the visitor's last choice;
    with no choice stored, open in Bangla first. */
 applyLang(localStorage.getItem('microedu_lang') === 'en' ? 'en' : 'bn');

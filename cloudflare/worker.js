@@ -1278,22 +1278,6 @@ const routes = {
     return send({ ok: true, tasks: rows.length, cancelled, refunded }, 200);
   },
 
-  /* TEMPORARY (12 Dec 2026): bot-test cleanup. Removed next commit. */
-  'POST /api/admin/wipe-tasks': async (request, db) => {
-    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
-    if (me.id !== 1) return send({ error: 'microedu admin only' }, 403);
-    for (const tname of ['payments', 'feedback_evaluation', 'wallet_entries', 'time_entries', 'class_problems', 'favourites', 'notifications', 'password_resets', 'tuition_requests']) {
-      try { await db.prepare('DELETE FROM ' + tname).run(); } catch (e) { /* ignore */ }
-    }
-    const bots = (await db.prepare("SELECT id FROM registered_people WHERE email LIKE '%.test'").all()).results;
-    for (const bot of bots) {
-      for (const q of ['DELETE FROM sessions WHERE person_id=?', 'DELETE FROM subscriptions WHERE person_id=?', 'DELETE FROM cv_details WHERE person_id=?', 'DELETE FROM registered_people WHERE id=?']) {
-        try { await db.prepare(q).bind(bot.id).run(); } catch (e) { /* ignore */ }
-      }
-    }
-    return send({ ok: true, bots_removed: bots.length }, 200);
-  },
-
   'POST /api/requests/hide': async (request, db) => {
     const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
     const b = await body(request);

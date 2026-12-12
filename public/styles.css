@@ -798,3 +798,7 @@ footer{background:linear-gradient(165deg,#07333c,#082228 55%,#0b0e11)}
   .eng-head .btn{margin-left:0}
   .eng-tab{font-size:14px}
 }
+
+/* single BN/EN language button (12 Dec 2026) */
+.lang-toggle{font:inherit;font-weight:800;font-size:14px;letter-spacing:.04em;color:var(--teal-dark);background:var(--teal-soft);border:1.5px solid var(--border);border-radius:999px;padding:7px 16px;cursor:pointer;transition:.16s}
+.lang-toggle:hover{border-color:var(--teal);transform:translateY(-1px)}
