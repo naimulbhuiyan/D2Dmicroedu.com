@@ -76,6 +76,7 @@ window.copyText = copyText;
 /* Subject chips on I Need Help (1.3): one tap fills the subject with
    its English name, because matching runs against English CVs. */
 window.setSubject = v => { const s = $('qSubject'); if (s) { s.value = v; saveHelpDraft(); s.focus(); } };
+window.setLevel = v => { const el = $('qLevel'); if (el) el.value = v; };
 /* Fill the bKash sender number from the signed-in member's profile
    (1.4) — only into boxes the member has not typed in yet. */
 function prefillSenderInputs() {
@@ -1160,7 +1161,32 @@ function renderLearning(d) {
 }
 /* Renders the request lists from data already in hand — split out so a
    language switch can redraw instantly without waiting for a refetch. */
+
+function guideHtml(side) {
+  let dismissed = false;
+  try { dismissed = !!localStorage.getItem('microedu_guide_' + side); } catch (e) { /* ignore */ }
+  if (dismissed) return '';
+  const steps = side === 'student' ? [
+    ['1️⃣', L({ en: 'Write what you need help with, tap “Show teachers”', bn: 'কী সাহায্য দরকার লিখুন, “শিক্ষক দেখুন” চাপুন' })],
+    ['2️⃣', L({ en: 'Select a teacher — your request goes to that teacher', bn: 'একজন শিক্ষক বেছে নিন — অনুরোধ শিক্ষকের কাছে যাবে' })],
+    ['3️⃣', L({ en: 'Teacher accepts → pay by bKash (money held safely by microedu)', bn: 'শিক্ষক রাজি হলে bKash-এ পেমেন্ট করুন (টাকা microedu-র কাছে নিরাপদে থাকবে)' })],
+    ['4️⃣', L({ en: 'Tap “Join Class” at class time. After class, tap “Done”', bn: 'ক্লাসের সময় “ক্লাসে যোগ দিন” চাপুন। ক্লাস শেষে “Done” চাপুন' })],
+  ] : [
+    ['1️⃣', L({ en: 'A student request appears here as a task', bn: 'ছাত্রের অনুরোধ এখানে কাজ হিসেবে আসবে' })],
+    ['2️⃣', L({ en: 'Open the task, tap “Accept” if you can teach', bn: 'কাজটি খুলুন, পড়াতে পারলে “Accept” চাপুন' })],
+    ['3️⃣', L({ en: 'Student pays microedu — money held safely', bn: 'ছাত্র microedu-কে পেমেন্ট করবে — টাকা নিরাপদে থাকবে' })],
+    ['4️⃣', L({ en: 'Tap “Join Class”, teach, get paid after student taps “Done”', bn: '“ক্লাসে যোগ দিন” চাপুন, পড়ান, ছাত্র “Done” চাপলেই টাকা পাবেন' })],
+  ];
+  return `<div class="card guide-card"><h3>👋 ${esc(side === 'student'
+    ? L({ en: 'How to learn — 4 easy steps', bn: 'কীভাবে শিখবেন — ৪টি সহজ ধাপ' })
+    : L({ en: 'How to teach — 4 easy steps', bn: 'কীভাবে পড়াবেন — ৪টি সহজ ধাপ' }))}</h3>
+    <ol class="guide-steps">${steps.map(([n, t]) => `<li><span>${n}</span> ${esc(t)}</li>`).join('')}</ol>
+    <p><button class="btn btn-ghost btn-sm" type="button" onclick="dismissGuide('${side}')">${esc(L({ en: 'Got it, hide this', bn: 'বুঝেছি, এটি লুকান' }))}</button></p></div>`;
+}
+window.dismissGuide = side => { try { localStorage.setItem('microedu_guide_' + side, '1'); } catch (e) { /* ignore */ } if (lastMineData) renderMine(lastMineData); };
 function renderMine(d) {
+  setHtml('studentGuide', guideHtml('student'));
+  setHtml('teacherGuide', guideHtml('teacher'));
     const render = (r, mine) => {
       const btns = [];
       const stepBtns = { accept: [], pay: [], join: [], session: [], done: [] };
@@ -1909,7 +1935,7 @@ const BN = {
   heroTitle: 'একটা টপিকে আটকে গেছেন?<br>আসল শিক্ষকের কাছে <span class="u-line">লাইভ</span> শিখুন।',
   heroLead: 'একবার রেজিস্টার করুন, যাচাই করা শিক্ষক বেছে নিন, ঠিক কোন অধ্যায় বা টপিকে আটকে আছেন তা লিখুন — আর আপনার সময়ে লাইভ ক্লাসে যোগ দিন। যেকোনো বিষয়, যেকোনো লেভেল, বাংলাদেশের যেকোনো জায়গা থেকে।',
   heroFind: 'শিক্ষক খুঁজুন →', heroJoinTeacher: 'রেজিস্টার করুন — ফ্রি',
-  heroP1: '✔ যাচাই করা শিক্ষকের সিভি', heroP2: '✔ যেকোনো বিষয়, যেকোনো লেভেল', heroP3: '✔ সম্পূর্ণ টাকা ফেরতের গ্যারান্টি',
+  heroP1: '✔ যাচাই করা শিক্ষকের সিভি', heroP2: '✔ ক্লাস ৬ থেকে মাস্টার্স, PhD ও পেশাজীবী', heroP3: '✔ সম্পূর্ণ টাকা ফেরতের গ্যারান্টি',
   fc1t: 'বিশ্বস্ত শিক্ষক', fc1s: 'প্রতিটি প্রোফাইলে বিস্তারিত সিভি',
   fc2t: 'লাইভ ক্লাসের লিংক', fc2s: 'প্রাইভেট ভিডিও রুম, আপনার সময়ে',
   feat1t: 'যেকোনো বিষয়ের যেকোনো অংশ', feat1p: 'একটা গ্রাফ, একটা অধ্যায়, একটা কঠিন টপিক — ঠিক যে অংশে আটকে আছেন সেটুকুই চান। পুরো কোর্স লাগবে না।',
@@ -2051,6 +2077,7 @@ const BN = {
      wallet / time-bank labels, sign-in note, people sign-in prompt. */
   navFaq: 'সাধারণ প্রশ্নোত্তর',
   footContact: '📞 +8801729071571 (ফোন ও WhatsApp) · ✉️ data2decision20@gmail.com',
+  levelChipsLabel: 'আপনার লেভেল চাপুন — বা নিজে লিখুন:',
   helpChipsLabel: 'একটি বিষয় চাপুন — অথবা নিজে লিখুন:',
   helpExample: 'উদাহরণ: নবম শ্রেণি গণিত, অধ্যায় ৫, বীজগণিত — সামনে পরীক্ষা',
   helpWaiting: 'শিক্ষকরা সাধারণত কয়েক ঘণ্টার মধ্যে উত্তর দেন। microedu দুই পক্ষ থেকে ক্লাস ফাইনাল করে দেয়।',

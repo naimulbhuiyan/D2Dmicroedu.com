@@ -857,3 +857,9 @@ footer{background:linear-gradient(165deg,#07333c,#082228 55%,#0b0e11)}
 }
 .dash-2col>*,.dash-col-left>*,.dash-col-right>*{min-width:0}
 .dash-col-left .card.narrow{max-width:100%}
+
+/* ---------- self-explanatory guide cards ---------- */
+.guide-card{background:linear-gradient(180deg,#eafaf8,#fff);border:1.5px solid #bfe8e3}
+.guide-steps{list-style:none;display:grid;gap:10px;margin:12px 0 6px;font-size:15.5px;line-height:1.5}
+.guide-steps li{display:flex;gap:10px;align-items:flex-start}
+@media (max-width:760px){ .btn-primary{min-height:48px} .chip{min-height:42px;padding:9px 14px} }

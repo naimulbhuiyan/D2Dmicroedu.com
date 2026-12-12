@@ -151,6 +151,7 @@
       <div id="tabStudent" class="tab-panel">
         <div class="dash-2col">
           <div class="dash-col-left">
+            <div id="studentGuide"></div>
             <div class="card narrow" id="findTeacherCard">
           <h3 data-i18n="findTeacherTitle">🔍 Find a teacher</h3>
           <p class="muted" data-i18n="findTeacherSub">Tell us what you need help with, select a teacher — your request is sent to the teacher and appears in a new tab under My classes below. You can learn with up to 3 teachers at a time, one task per teacher.</p>
@@ -160,6 +161,20 @@
         <div class="row">
           <div><label data-i18n="lblLevel">Level</label><input id="qLevel" placeholder="e.g. Class 9"></div>
           <div><label data-i18n="lblSubject">Subject</label><input id="qSubject" placeholder="e.g. Math"></div>
+        </div>
+        <p class="muted" style="margin:12px 0 6px" data-i18n="levelChipsLabel">Tap your level — or type your own:</p>
+        <div class="chips" id="levelChips">
+          <button type="button" class="chip" onclick="setLevel('Class 6')">Class 6</button>
+          <button type="button" class="chip" onclick="setLevel('Class 7')">Class 7</button>
+          <button type="button" class="chip" onclick="setLevel('Class 8')">Class 8</button>
+          <button type="button" class="chip" onclick="setLevel('Class 9')">Class 9</button>
+          <button type="button" class="chip" onclick="setLevel('Class 10')">Class 10</button>
+          <button type="button" class="chip" onclick="setLevel('SSC')">SSC</button>
+          <button type="button" class="chip" onclick="setLevel('HSC')">HSC</button>
+          <button type="button" class="chip" onclick="setLevel('Honours')">Honours</button>
+          <button type="button" class="chip" onclick="setLevel('Masters')">Masters</button>
+          <button type="button" class="chip" onclick="setLevel('PhD')">PhD</button>
+          <button type="button" class="chip" onclick="setLevel('Professional')">Professional</button>
         </div>
         <p class="muted" style="margin:12px 0 6px" data-i18n="helpChipsLabel">Tap a subject — or type your own:</p>
         <div class="chips" id="subjectChips">
@@ -237,6 +252,7 @@
       <div id="tabTeacher" class="tab-panel hidden">
         <div class="dash-2col">
           <div class="dash-col-left">
+            <div id="teacherGuide"></div>
             <div class="card" id="reqToMeCard">
           <h3>📩 <span data-i18n="reqToMeTitle">Requests to me</span> <span class="muted" data-i18n="forTeachers">(teachers)</span></h3>
           <p class="muted" id="myRatingLine"></p>
