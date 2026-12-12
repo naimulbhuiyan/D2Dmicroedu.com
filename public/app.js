@@ -1252,7 +1252,8 @@ function renderMine(d) {
        the teacher. The panel holds the task card with its flow chart;
        deleting the tab deletes that task. */
     const engagementsHtml = (list, side, emptyHtml) => {
-      if (!list.length) return emptyHtml;
+      const blankDetail = `<div class="card task-blank"><p>📋 <b>${esc(L({ en: 'Select a task', bn: 'একটি কাজ বেছে নিন' }))}</b></p><p class="muted">${esc(L({ en: 'Task details and the flow chart will show here.', bn: 'কাজের বিবরণ ও ফ্লো চার্ট এখানে দেখা যাবে।' }))}</p></div>`;
+      if (!list.length) return { list: emptyHtml, detail: blankDetail };
       const nameOf = r => side === 'student' ? (r.teacher_name || 'Teacher') : (r.student_name || 'A student');
       const groupOf = side === 'student' ? studentGroup : teacherGroup;
       const tasks = [...list].sort((a, b) =>
@@ -1261,26 +1262,31 @@ function renderMine(d) {
         ((b.id || 0) - (a.id || 0)));
       let selGid = null;
       try { selGid = sessionStorage.getItem('microedu_task_' + side); } catch (e) { /* ignore */ }
-      const sel = tasks.find(r => r.gid === selGid) || tasks[0];
+      const sel = tasks.find(r => r.gid === selGid) || null;
       const activeTeachers = new Set(list.filter(r => ['Pending', 'Confirm', 'Ongoing'].includes(r.status)).map(r => r.teacher_id)).size;
       const head = side === 'student'
         ? `<div class="eng-head"><b>${esc(L({ en: 'My tasks', bn: 'আমার কাজ' }))} (${tasks.length})</b><span class="muted">${esc(L({ en: 'My teachers', bn: 'আমার শিক্ষক' }))} (${activeTeachers}/3) · ${esc(L({ en: 'One sub-tab per task — delete a task anytime.', bn: 'প্রতি কাজের জন্য একটি সাব-ট্যাব — যেকোনো সময় কাজ মুছুন।' }))}</span><button type="button" class="btn btn-primary btn-sm" onclick="scrollToFind()">${esc(L({ en: '＋ Find a teacher', bn: '＋ শিক্ষক খুঁজুন' }))}</button></div>`
         : `<div class="eng-head"><b>${esc(L({ en: 'My tasks', bn: 'আমার কাজ' }))} (${tasks.length})</b><span class="muted">${esc(L({ en: 'One sub-tab per task — no limit. Delete a task anytime.', bn: 'প্রতি কাজের জন্য একটি সাব-ট্যাব — কোনো সীমা নেই। যেকোনো সময় কাজ মুছুন।' }))}</span></div>`;
-      const bar = `<div class="eng-bar" role="tablist">` + tasks.map(r => {
+      const bar = `<div class="eng-bar vertical" role="tablist">` + tasks.map(r => {
         const needsMe = groupOf(r) === 0 && ['Pending', 'Confirm', 'Ongoing'].includes(r.status);
-        return `<button type="button" role="tab" class="eng-tab${r.gid === sel.gid ? ' sel' : ''}" onclick="selectTask('${side}', '${esc(r.gid)}')" title="${esc(nameOf(r))} · ${esc(r.subject)} — ${esc(r.topic)}"><span class="eng-ava">${esc((nameOf(r) || '?').trim().charAt(0).toUpperCase())}</span><span class="eng-name">${esc(r.gid)}</span><span class="eng-sub">${esc(r.subject)}</span>${needsMe ? '<span class="eng-dot" title="Needs you"></span>' : ''}</button>`;
+        return `<button type="button" role="tab" class="eng-tab${sel && r.gid === sel.gid ? ' sel' : ''}" onclick="selectTask('${side}', '${esc(r.gid)}')" title="${esc(nameOf(r))} · ${esc(r.subject)} — ${esc(r.topic)}"><span class="eng-ava">${esc((nameOf(r) || '?').trim().charAt(0).toUpperCase())}</span><span class="eng-name">${esc(r.gid)}</span><span class="eng-sub">${esc(r.subject)}</span>${needsMe ? '<span class="eng-dot" title="Needs you"></span>' : ''}</button>`;
       }).join('') + `</div>`;
+      if (!sel) return { list: head + bar, detail: blankDetail };
       const panel = `<div class="eng-panel">
         <div class="eng-panel-head"><h4>${side === 'student' ? '👩‍🏫' : '🎓'} ${esc(nameOf(sel))} <span class="muted">· ${esc(L({ en: 'Task ID', bn: 'কাজের আইডি' }))} ${esc(sel.gid)}</span></h4>
         <button type="button" class="btn btn-ghost btn-sm btn-danger" onclick="deleteTaskUi('${esc(sel.gid)}')">🗑 ${esc(L({ en: 'Delete this task', bn: 'এই কাজটি মুছুন' }))}</button></div>
         ${render(sel, side)}
       </div>`;
-      return head + bar + panel;
+      return { list: head + bar, detail: panel };
     };
-    setHtml('myRequests', engagementsHtml(
+    const stuEng = engagementsHtml(
       d.asStudent.filter(r => !(r.status === 'Pending' && r.on_hold_until && new Date(r.on_hold_until) > new Date())),
-      'student', studentEmpty));
-    setHtml('teacherReqs', engagementsHtml(d.asTeacher, 'teacher', teacherEmpty));
+      'student', studentEmpty);
+    setHtml('myRequests', stuEng.list);
+    setHtml('studentTaskDetail', stuEng.detail);
+    const teaEng = engagementsHtml(d.asTeacher, 'teacher', teacherEmpty);
+    setHtml('teacherReqs', teaEng.list);
+    setHtml('teacherTaskDetail', teaEng.detail);
     const clearBtn = `<p style="text-align:right"><button class="btn btn-ghost btn-sm" type="button" onclick="hideFinished()">🗑 ${L({ en: 'Remove all finished from my view', bn: 'শেষ হওয়া সব আমার ভিউ থেকে সরান' })}</button></p>`;
     if (d.asStudent.some(r => ['Done', 'Cancelled'].includes(r.status))) $('myRequests').innerHTML += clearBtn;
     if (d.asTeacher.some(r => ['Done', 'Cancelled'].includes(r.status))) $('teacherReqs').innerHTML += clearBtn;
@@ -1534,7 +1540,7 @@ function landInTeacherTab(teacherId, gid) {
   try { sessionStorage.setItem('microedu_eng_student', String(teacherId)); if (gid) sessionStorage.setItem('microedu_task_student', String(gid)); } catch (e) { /* ignore */ }
   showTab('student');
   loadMine();
-  setTimeout(() => { const el = $('myReqCard'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 500);
+  setTimeout(() => { const el = $('studentTaskDetail') || $('myReqCard'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 500);
 }
 window.selectEng = (side, id) => {
   try { sessionStorage.setItem('microedu_eng_' + side, String(id)); } catch (e) { /* ignore */ }
@@ -1543,6 +1549,10 @@ window.selectEng = (side, id) => {
 window.selectTask = (side, gid) => {
   try { sessionStorage.setItem('microedu_task_' + side, String(gid)); } catch (e) { /* ignore */ }
   if (lastMineData) renderMine(lastMineData);
+  if (window.innerWidth < 1024) {
+    const el = $(side === 'student' ? 'studentTaskDetail' : 'teacherTaskDetail');
+    if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  }
 };
 window.advance = async (gid, status) => { cardBusy(gid); try { await api('/api/payments/confirm', { method: 'POST', body: JSON.stringify({ gid, status }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); } };
 /* Teacher answers a request from "Requests to me" in their dashboard. */
@@ -2106,7 +2116,12 @@ function rerenderDynamic() {
   } catch (e) { /* page without these regions */ }
 }
 captureOriginals();
-if ($('langToggle')) $('langToggle').onclick = () => applyLang(curLang() === 'bn' ? 'en' : 'bn');
+function bindLangToggle() {
+  const lt = $('langToggle');
+  if (lt && !lt.dataset.bound) { lt.dataset.bound = '1'; lt.addEventListener('click', () => applyLang(curLang() === 'bn' ? 'en' : 'bn')); }
+}
+bindLangToggle();
+document.addEventListener('DOMContentLoaded', bindLangToggle);
 /* Default language (Decision B): remember the visitor's last choice;
    with no choice stored, open in Bangla first. */
 applyLang(localStorage.getItem('microedu_lang') === 'en' ? 'en' : 'bn');

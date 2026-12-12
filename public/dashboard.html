@@ -150,7 +150,9 @@
       </div>
       </div>
       <div id="tabStudent" class="tab-panel">
-        <div class="card narrow" id="findTeacherCard">
+        <div class="dash-2col">
+          <div class="dash-col-left">
+            <div class="card narrow" id="findTeacherCard">
           <h3 data-i18n="findTeacherTitle">🔍 Find a teacher</h3>
           <p class="muted" data-i18n="findTeacherSub">Tell us what you need help with, select a teacher — your request is sent to the teacher and appears in a new tab under My classes below. You can learn with up to 3 teachers at a time, one task per teacher.</p>
           <p class="muted hidden" id="findTeacherFull"><b data-i18n="findTeacherFull">You already have 3 teachers — delete a teacher tab below first, then select a new teacher.</b></p>
@@ -222,19 +224,26 @@
         <div class="grid" id="searchList" style="margin-top:12px"></div>
       </div>
         </div>
-        <div class="card narrow hidden" id="learningCard"></div>
-        <div class="card my-requests-card" id="myReqCard">
+            <div class="card my-requests-card" id="myReqCard">
         <h3 data-i18n="myReqTitle">🎓 My classes</h3>
         <div id="myRequests"></div>
       </div>
+            <div class="card narrow hidden" id="learningCard"></div>
+          </div>
+          <div class="dash-col-right">
+            <div id="studentTaskDetail"></div>
+          </div>
+        </div>
       </div>
       <div id="tabTeacher" class="tab-panel hidden">
-        <div class="card" id="reqToMeCard">
+        <div class="dash-2col">
+          <div class="dash-col-left">
+            <div class="card" id="reqToMeCard">
           <h3>📩 <span data-i18n="reqToMeTitle">Requests to me</span> <span class="muted" data-i18n="forTeachers">(teachers)</span></h3>
           <p class="muted" id="myRatingLine"></p>
           <div id="teacherReqs"></div>
           </div>
-        <div class="card narrow hidden" id="teacherCard">
+            <div class="card narrow hidden" id="teacherCard">
         <h3 data-i18n="teacherCardTitle">👩‍🏫 Teacher profile</h3>
         <p class="muted" data-i18n="teacherCardNote">Every field is required — teachers carry responsibility for their students. Once saved, you appear in the teacher list with your own rate. There is no price ceiling: charge hourly, by bidding, or teach completely free.</p>
         <div id="teacherSummary" class="hidden"></div>
@@ -272,7 +281,7 @@
         </form>
         </div>
       </div>
-        <div class="card" id="walletCard">
+            <div class="card" id="walletCard">
           <h3>💼 <span data-i18n="walletTitle">My wallet</span> <span class="muted" data-i18n="forTeachers">(teachers)</span></h3>
           <p class="wallet-bal"><span data-i18n="lblBalance">Balance:</span> <b id="wBalance">BDT 0</b></p>
           <p class="muted" data-i18n="walletNote">Held = money microedu is keeping safe until the class is Done. Released = paid to the teacher. Refunded = sent back to the student.</p>
@@ -280,6 +289,11 @@
           <div class="row"><div><label data-i18n="lblWithdrawAmt">Withdraw amount (BDT)</label><input id="wAmt" type="number" min="1" placeholder="500"></div></div>
           <p><button class="btn btn-primary" id="wBtn" data-i18n="withdrawBtn">Withdraw</button></p>
           <div class="msg" id="wMsg"></div>
+        </div>
+          </div>
+          <div class="dash-col-right">
+            <div id="teacherTaskDetail"></div>
+          </div>
         </div>
       </div>
       </div>
