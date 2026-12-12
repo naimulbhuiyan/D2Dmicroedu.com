@@ -834,3 +834,26 @@ footer{background:linear-gradient(165deg,#07333c,#082228 55%,#0b0e11)}
   .dash-2col{grid-template-columns:1fr}
   .dash-col-right{position:static}
 }
+
+/* ---------- dashboard: no blank gap, frozen Profile/Student/Teacher bar ---------- */
+.section.dash-section{padding-top:16px}
+.dash-tabs{position:sticky;top:calc(var(--header-h,72px) + 8px);z-index:40;box-shadow:0 10px 24px rgba(9,47,60,.10)}
+.dash-col-right{top:calc(var(--header-h,72px) + 96px)}
+.eng-main{display:flex;flex-direction:column;align-items:flex-start;min-width:0}
+.eng-main .eng-name{font-size:15px}
+.eng-status{margin-left:auto;font-size:12px;font-weight:800;color:var(--teal-dark);background:var(--teal-soft);border-radius:999px;padding:3px 10px;white-space:nowrap}
+.eng-tab.sel .eng-status{background:rgba(255,255,255,.25);color:#fff}
+.eng-bar.vertical .eng-tab{min-height:56px}
+
+/* ---------- mobile easy-UX fixes (13 Dec 2026 audit) ---------- */
+.dash-col-left .card,.dash-col-right .eng-panel{box-sizing:border-box;max-width:100%}
+.dash-col-left .request-card{margin:14px 0 0;padding:18px}
+@media (max-width:760px){
+  .dash-tabs button{flex:1 1 0;min-width:0;font-size:14px;padding:10px 4px;gap:5px}
+  .install-hdr{display:none!important}
+  .bottom-nav{background:#fff;box-shadow:0 -6px 20px rgba(9,47,60,.10)}
+  body{padding-bottom:76px}
+  .eng-status{font-size:11px;padding:2px 8px}
+}
+.dash-2col>*,.dash-col-left>*,.dash-col-right>*{min-width:0}
+.dash-col-left .card.narrow{max-width:100%}

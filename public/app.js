@@ -1267,9 +1267,20 @@ function renderMine(d) {
       const head = side === 'student'
         ? `<div class="eng-head"><b>${esc(L({ en: 'My tasks', bn: 'আমার কাজ' }))} (${tasks.length})</b><span class="muted">${esc(L({ en: 'My teachers', bn: 'আমার শিক্ষক' }))} (${activeTeachers}/3) · ${esc(L({ en: 'One sub-tab per task — delete a task anytime.', bn: 'প্রতি কাজের জন্য একটি সাব-ট্যাব — যেকোনো সময় কাজ মুছুন।' }))}</span><button type="button" class="btn btn-primary btn-sm" onclick="scrollToFind()">${esc(L({ en: '＋ Find a teacher', bn: '＋ শিক্ষক খুঁজুন' }))}</button></div>`
         : `<div class="eng-head"><b>${esc(L({ en: 'My tasks', bn: 'আমার কাজ' }))} (${tasks.length})</b><span class="muted">${esc(L({ en: 'One sub-tab per task — no limit. Delete a task anytime.', bn: 'প্রতি কাজের জন্য একটি সাব-ট্যাব — কোনো সীমা নেই। যেকোনো সময় কাজ মুছুন।' }))}</span></div>`;
+      const statusLabel = r => {
+        if (r.status === 'Done') return '✅ ' + L({ en: 'Done', bn: 'শেষ' });
+        if (r.status === 'Cancelled') return '✖ ' + L({ en: 'Cancelled', bn: 'বাতিল' });
+        if (sessionEnded(r)) return '⏳ ' + L({ en: 'Mark Done', bn: 'Done চিহ্নিত করুন' });
+        if (joinOpenNow(r) || r.status === 'Ongoing') return '🎥 ' + L({ en: 'Join class', bn: 'ক্লাসে যোগ দিন' });
+        if (side === 'teacher' && r.status === 'Pending' && (r.teacher_response || 'Waiting') === 'Waiting') return '🆕 ' + L({ en: 'Answer now', bn: 'এখনই উত্তর দিন' });
+        if (side === 'student' && r.status === 'Pending' && r.teacher_response === 'Accepted') return '💳 ' + L({ en: 'Pay now', bn: 'এখনই পেমেন্ট' });
+        if (r.status === 'Pending') return '⏳ ' + L({ en: 'Waiting', bn: 'অপেক্ষায়' });
+        if (r.status === 'Confirm') return '📅 ' + L({ en: 'Class booked', bn: 'ক্লাস বুক হয়েছে' });
+        return r.status;
+      };
       const bar = `<div class="eng-bar vertical" role="tablist">` + tasks.map(r => {
         const needsMe = groupOf(r) === 0 && ['Pending', 'Confirm', 'Ongoing'].includes(r.status);
-        return `<button type="button" role="tab" class="eng-tab${sel && r.gid === sel.gid ? ' sel' : ''}" onclick="selectTask('${side}', '${esc(r.gid)}')" title="${esc(nameOf(r))} · ${esc(r.subject)} — ${esc(r.topic)}"><span class="eng-ava">${esc((nameOf(r) || '?').trim().charAt(0).toUpperCase())}</span><span class="eng-name">${esc(r.gid)}</span><span class="eng-sub">${esc(r.subject)}</span>${needsMe ? '<span class="eng-dot" title="Needs you"></span>' : ''}</button>`;
+        return `<button type="button" role="tab" class="eng-tab${sel && r.gid === sel.gid ? ' sel' : ''}" onclick="selectTask('${side}', '${esc(r.gid)}')" title="${esc(nameOf(r))} · ${esc(r.subject)} — ${esc(r.topic)}"><span class="eng-ava">${esc((nameOf(r) || '?').trim().charAt(0).toUpperCase())}</span><span class="eng-main"><span class="eng-name">${esc(nameOf(r))}</span><span class="eng-sub">${esc(r.subject)} · ${esc(r.gid)}</span></span><span class="eng-status">${esc(statusLabel(r))}</span>${needsMe ? '<span class="eng-dot" title="Needs you"></span>' : ''}</button>`;
       }).join('') + `</div>`;
       if (!sel) return { list: head + bar, detail: blankDetail };
       const panel = `<div class="eng-panel">
@@ -2122,6 +2133,16 @@ function bindLangToggle() {
 }
 bindLangToggle();
 document.addEventListener('DOMContentLoaded', bindLangToggle);
+/* Frozen tab bar sits exactly under the sticky header, any screen. */
+function setHeaderHeight() {
+  const bar = document.querySelector('.topbar');
+  if (bar) document.documentElement.style.setProperty('--header-h', bar.offsetHeight + 'px');
+}
+setHeaderHeight();
+window.addEventListener('resize', setHeaderHeight);
+document.addEventListener('DOMContentLoaded', setHeaderHeight);
+setTimeout(setHeaderHeight, 600);
+setTimeout(setHeaderHeight, 1800);
 /* Default language (Decision B): remember the visitor's last choice;
    with no choice stored, open in Bangla first. */
 applyLang(localStorage.getItem('microedu_lang') === 'en' ? 'en' : 'bn');
