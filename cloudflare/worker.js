@@ -1272,29 +1272,6 @@ const routes = {
     return send({ ok: true, tasks: rows.length, cancelled, refunded }, 200);
   },
 
-  /* TEMPORARY (12 Dec 2026): one-time wipe of all previous task data +
-     test-bot removal, at the user's instruction. Removed next commit. */
-  'POST /api/admin/wipe-tasks': async (request, db) => {
-    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
-    if (me.id !== 1) return send({ error: 'microedu admin only' }, 403);
-    const before = {};
-    for (const tname of ['tuition_requests', 'payments', 'feedback_evaluation', 'wallet_entries', 'time_entries', 'class_problems', 'favourites', 'notifications', 'password_resets']) {
-      try { const c = await db.prepare('SELECT COUNT(*) AS n FROM ' + tname).first(); before[tname] = c ? c.n : 0; } catch (e) { before[tname] = 'n/a'; }
-    }
-    for (const tname of ['payments', 'feedback_evaluation', 'wallet_entries', 'time_entries', 'class_problems', 'favourites', 'notifications', 'password_resets', 'tuition_requests']) {
-      try { await db.prepare('DELETE FROM ' + tname).run(); } catch (e) { /* table may not exist on old DBs */ }
-    }
-    const bots = (await db.prepare("SELECT id FROM registered_people WHERE email LIKE '%.test'").all()).results;
-    for (const bot of bots) {
-      for (const q of [
-        'DELETE FROM sessions WHERE person_id=?', 'DELETE FROM subscriptions WHERE person_id=?',
-        'DELETE FROM cv_details WHERE person_id=?', 'DELETE FROM registered_people WHERE id=?',
-      ]) { try { await db.prepare(q).bind(bot.id).run(); } catch (e) { /* ignore */ } }
-    }
-    const left = await db.prepare('SELECT COUNT(*) AS n FROM tuition_requests').first();
-    return send({ ok: true, wiped: before, bots_removed: bots.length, requests_left: left ? left.n : 0 }, 200);
-  },
-
   'POST /api/requests/hide': async (request, db) => {
     const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
     const b = await body(request);
