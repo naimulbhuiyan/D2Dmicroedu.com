@@ -1162,6 +1162,47 @@ function renderLearning(d) {
 /* Renders the request lists from data already in hand — split out so a
    language switch can redraw instantly without waiting for a refetch. */
 
+function statusLabelFor(r, side) {
+  if (r.status === 'Done') return '✅ ' + L({ en: 'Done', bn: 'শেষ' });
+  if (r.status === 'Cancelled') return '✖ ' + L({ en: 'Cancelled', bn: 'বাতিল' });
+  if (typeof sessionEnded === 'function' && sessionEnded(r)) return '⏳ ' + L({ en: 'Mark Done', bn: 'Done চিহ্নিত করুন' });
+  if ((typeof joinOpenNow === 'function' && joinOpenNow(r)) || r.status === 'Ongoing') return '🎥 ' + L({ en: 'Join class', bn: 'ক্লাসে যোগ দিন' });
+  if (side === 'teacher' && r.status === 'Pending' && (r.teacher_response || 'Waiting') === 'Waiting') return '🆕 ' + L({ en: 'Answer now', bn: 'এখনই উত্তর দিন' });
+  if (side === 'student' && r.status === 'Pending' && r.teacher_response === 'Accepted') return '💳 ' + L({ en: 'Pay now', bn: 'এখনই পেমেন্ট' });
+  if (r.status === 'Pending') return '⏳ ' + L({ en: 'Waiting', bn: 'অপেক্ষায়' });
+  if (r.status === 'Confirm') return '📅 ' + L({ en: 'Class booked', bn: 'ক্লাস বুক হয়েছে' });
+  return r.status;
+}
+/* Profile top: all running support, both hats. Tap -> flow chart. */
+function renderRunning(d) {
+  const el = $('runningCard'); if (!el) return;
+  const active = r => ['Pending', 'Confirm', 'Ongoing'].includes(r.status) && !(r.status === 'Pending' && r.on_hold_until && new Date(r.on_hold_until) > new Date());
+  const rows = [
+    ...(d.asStudent || []).filter(active).map(r => ({ r, side: 'student' })),
+    ...(d.asTeacher || []).filter(active).map(r => ({ r, side: 'teacher' })),
+  ].sort((a, b) => new Date(b.r.created_at) - new Date(a.r.created_at));
+  if (!rows.length) {
+    el.innerHTML = `<div class="card narrow running-card"><h3>▶ ${esc(L({ en: 'Running support', bn: 'চলমান সাপোর্ট' }))}</h3><p class="muted">${esc(L({ en: 'Nothing running now. As student: go to Student tab, select a teacher, click request — it will show here. As teacher: student requests will show here.', bn: 'এখন কিছু চলছে না। ছাত্র হিসেবে: Student ট্যাবে গিয়ে শিক্ষক বেছে রিকোয়েস্ট করুন — এখানে দেখা যাবে। শিক্ষক হিসেবে: ছাত্রদের রিকোয়েস্ট এখানে আসবে।' }))}</p></div>`;
+    return;
+  }
+  el.innerHTML = `<div class="card narrow running-card"><h3>▶ ${esc(L({ en: 'Running support', bn: 'চলমান সাপোর্ট' }))} (${rows.length})</h3>
+    <p class="muted">${esc(L({ en: 'Tap any running task to open its flow chart.', bn: 'যেকোনো চলমান কাজে চাপ দিলে তার ফ্লো চার্ট খুলবে।' }))}</p>
+    <div class="running-list">${rows.map(({ r, side }) => {
+      const who = side === 'student' ? r.teacher_name : r.student_name;
+      const role = side === 'student' ? '🎓 ' + L({ en: 'I am student', bn: 'আমি ছাত্র' }) : '👩‍🏫 ' + L({ en: 'I am teacher', bn: 'আমি শিক্ষক' });
+      return `<button type="button" class="running-row" onclick="goToTask('${side}', '${esc(r.gid)}')">
+        <span class="eng-ava">${esc((who || '?').trim().charAt(0).toUpperCase())}</span>
+        <span class="eng-main"><span class="eng-name">${esc(who || '')} · ${esc(r.subject)}</span>
+        <span class="eng-sub">${esc(role)} · ${esc(r.topic || '')} · ${esc(r.gid)}</span></span>
+        <span class="eng-status">${esc(statusLabelFor(r, side))}</span></button>`;
+    }).join('')}</div></div>`;
+}
+window.goToTask = (side, gid) => {
+  try { sessionStorage.setItem('microedu_task_' + side, String(gid)); } catch (e) { /* ignore */ }
+  showTab(side);
+  if (lastMineData) renderMine(lastMineData);
+  setTimeout(() => { const el = $(side === 'student' ? 'studentTaskDetail' : 'teacherTaskDetail'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 120);
+};
 function guideHtml(side) {
   let dismissed = false;
   try { dismissed = !!localStorage.getItem('microedu_guide_' + side); } catch (e) { /* ignore */ }
@@ -1185,6 +1226,7 @@ function guideHtml(side) {
 }
 window.dismissGuide = side => { try { localStorage.setItem('microedu_guide_' + side, '1'); } catch (e) { /* ignore */ } if (lastMineData) renderMine(lastMineData); };
 function renderMine(d) {
+  renderRunning(d);
   setHtml('studentGuide', guideHtml('student'));
   setHtml('teacherGuide', guideHtml('teacher'));
     const render = (r, mine) => {
@@ -1272,7 +1314,7 @@ function renderMine(d) {
       return `<div class="req-card ${cardCls}" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}${cdChip}${calLine ? '<br>' + calLine : ''}</p>${workflowHtml(r, mine, { accept: stepBtns.accept, pay: stepBtns.pay, join: stepBtns.join, session: stepBtns.session, done: stepBtns.done, payBox, refundBox, resolveLine })}${respLine}${holdLine}<p>${escrowLine(r)}</p>${ext}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}${mine === 'student' && ['Done', 'Cancelled'].includes(r.status) ? rebookBox(r) : ''}</div>`;
     };
     const studentEmpty = `<div class="empty-cta"><p>🎓 <b>${L({ en: 'No classes yet.', bn: 'এখনো কোনো ক্লাস নেই।' })}</b> ${L({ en: 'Tell us what you need help with — microedu will suggest the right teacher for you.', bn: 'কীসে সাহায্য দরকার বলুন — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করবে।' })}</p><p><button type="button" class="btn btn-primary" onclick="scrollToFind()">${L({ en: 'Find a teacher →', bn: 'শিক্ষক খুঁজুন →' })}</button></p></div>`;
-    const teacherEmpty = `<div class="empty-cta"><p>📩 <b>${L({ en: 'No requests yet.', bn: 'এখনো কোনো রিকোয়েস্ট নেই।' })}</b> ${L({ en: 'Students find you through I Need Help — complete subjects and level help you appear in their suggestions.', bn: 'ছাত্ররা I Need Help দিয়ে আপনাকে খুঁজে পান — বিষয় ও লেভেল সম্পূর্ণ থাকলে সাজেশনে আসবেন।' })}</p><p><button class="btn btn-primary" type="button" onclick="editTeacherProfile()">${L({ en: 'Check my teacher profile', bn: 'আমার শিক্ষক প্রোফাইল দেখুন' })}</button></p></div>`;
+    const teacherEmpty = `<div class="empty-cta"><p>📩 <b>${L({ en: 'No requests yet.', bn: 'এখনো কোনো রিকোয়েস্ট নেই।' })}</b> ${L({ en: 'Students find you from their Student tab — complete subjects and level help you appear in their suggestions.', bn: 'ছাত্ররা তাদের Student ট্যাব থেকে আপনাকে খুঁজে পান — বিষয় ও লেভেল সম্পূর্ণ থাকলে সাজেশনে আসবেন।' })}</p><p><button class="btn btn-primary" type="button" onclick="editTeacherProfile()">${L({ en: 'Check my teacher profile', bn: 'আমার শিক্ষক প্রোফাইল দেখুন' })}</button></p></div>`;
     /* Task sub-tabs (12 Dec 2026): every task has its own ID and its
        own sub-tab — under Student for the student, under Teacher for
        the teacher. The panel holds the task card with its flow chart;
@@ -1293,17 +1335,7 @@ function renderMine(d) {
       const head = side === 'student'
         ? `<div class="eng-head"><b>${esc(L({ en: 'My tasks', bn: 'আমার কাজ' }))} (${tasks.length})</b><span class="muted">${esc(L({ en: 'My teachers', bn: 'আমার শিক্ষক' }))} (${activeTeachers}/3) · ${esc(L({ en: 'One sub-tab per task — delete a task anytime.', bn: 'প্রতি কাজের জন্য একটি সাব-ট্যাব — যেকোনো সময় কাজ মুছুন।' }))}</span><button type="button" class="btn btn-primary btn-sm" onclick="scrollToFind()">${esc(L({ en: '＋ Find a teacher', bn: '＋ শিক্ষক খুঁজুন' }))}</button></div>`
         : `<div class="eng-head"><b>${esc(L({ en: 'My tasks', bn: 'আমার কাজ' }))} (${tasks.length})</b><span class="muted">${esc(L({ en: 'One sub-tab per task — no limit. Delete a task anytime.', bn: 'প্রতি কাজের জন্য একটি সাব-ট্যাব — কোনো সীমা নেই। যেকোনো সময় কাজ মুছুন।' }))}</span></div>`;
-      const statusLabel = r => {
-        if (r.status === 'Done') return '✅ ' + L({ en: 'Done', bn: 'শেষ' });
-        if (r.status === 'Cancelled') return '✖ ' + L({ en: 'Cancelled', bn: 'বাতিল' });
-        if (sessionEnded(r)) return '⏳ ' + L({ en: 'Mark Done', bn: 'Done চিহ্নিত করুন' });
-        if (joinOpenNow(r) || r.status === 'Ongoing') return '🎥 ' + L({ en: 'Join class', bn: 'ক্লাসে যোগ দিন' });
-        if (side === 'teacher' && r.status === 'Pending' && (r.teacher_response || 'Waiting') === 'Waiting') return '🆕 ' + L({ en: 'Answer now', bn: 'এখনই উত্তর দিন' });
-        if (side === 'student' && r.status === 'Pending' && r.teacher_response === 'Accepted') return '💳 ' + L({ en: 'Pay now', bn: 'এখনই পেমেন্ট' });
-        if (r.status === 'Pending') return '⏳ ' + L({ en: 'Waiting', bn: 'অপেক্ষায়' });
-        if (r.status === 'Confirm') return '📅 ' + L({ en: 'Class booked', bn: 'ক্লাস বুক হয়েছে' });
-        return r.status;
-      };
+      const statusLabel = r => statusLabelFor(r, side);
       const bar = `<div class="eng-bar vertical" role="tablist">` + tasks.map(r => {
         const needsMe = groupOf(r) === 0 && ['Pending', 'Confirm', 'Ongoing'].includes(r.status);
         return `<button type="button" role="tab" class="eng-tab${sel && r.gid === sel.gid ? ' sel' : ''}" onclick="selectTask('${side}', '${esc(r.gid)}')" title="${esc(nameOf(r))} · ${esc(r.subject)} — ${esc(r.topic)}"><span class="eng-ava">${esc((nameOf(r) || '?').trim().charAt(0).toUpperCase())}</span><span class="eng-main"><span class="eng-name">${esc(nameOf(r))}</span><span class="eng-sub">${esc(r.subject)} · ${esc(r.gid)}</span></span><span class="eng-status">${esc(statusLabel(r))}</span>${needsMe ? '<span class="eng-dot" title="Needs you"></span>' : ''}</button>`;
@@ -1596,7 +1628,7 @@ window.advance = async (gid, status) => { cardBusy(gid); try { await api('/api/p
 window.respondReq = async (gid, response) => {
   if (response === 'Declined' && !confirm('Decline this request? The booking will be cancelled and the student will see that you declined.')) return;
   cardBusy(gid);
-  try { await api('/api/requests/respond', { method: 'POST', body: JSON.stringify({ gid, response }) }); loadMine(); } catch (e) { cardBusy(gid, false); alert(e.message); }
+  try { await api('/api/requests/respond', { method: 'POST', body: JSON.stringify({ gid, response }) }); if (response === 'Accepted') { try { sessionStorage.setItem('microedu_task_teacher', String(gid)); } catch (e) { /* ignore */ } } await loadMine(); if (response === 'Accepted') setTimeout(() => { const el = $('teacherTaskDetail'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 150); } catch (e) { cardBusy(gid, false); alert(e.message); }
 };
 
 /* ---------- time bank ---------- */
@@ -1947,7 +1979,7 @@ const BN = {
   step3t: 'পেমেন্ট করে ক্লাসে যোগ দিন', step3p: 'পেমেন্ট নিশ্চিত করুন, ক্লাসের স্ট্যাটাস দেখুন — Pending → Confirm → Ongoing → Done — আর ক্লাস লিংক দিয়ে যোগ দিন।',
   startNow: 'এখনই শুরু করুন →',
   studentEyebrow: '— ছাত্রদের জন্য', findTitle: 'আমাদের <span class="u-line">শিক্ষকগণ</span>।',
-  findSub: '<b>আমার সাহায্য লাগবে</b> অংশে আপনার টপিক জানান — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করে ক্লাসের ব্যবস্থা করবে। নিচে আমাদের শিক্ষকদের দেখুন; রিকোয়েস্ট করতে I Need Help ব্যবহার করুন অথবা সেখানে নাম দিয়ে শিক্ষক খুঁজুন। রিকোয়েস্ট পাঠালেই রেট জানানো হবে।',
+  findSub: '<b>আমার সাহায্য লাগবে</b> অংশে আপনার টপিক জানান — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করে ক্লাসের ব্যবস্থা করবে। নিচে আমাদের শিক্ষকদের দেখুন; রিকোয়েস্ট করতে ড্যাশবোর্ডের Student ট্যাব ব্যবহার করুন, সেখানে নাম দিয়েও শিক্ষক খোঁজা যায়। রিকোয়েস্ট পাঠালেই রেট জানানো হবে।',
   reqCardTitle: 'আপনার কীসে সাহায্য দরকার?',
   lblLevel: 'লেভেল', lblSubject: 'বিষয়', lblChapter: 'অধ্যায়', lblTopic: 'টপিক', lblHours: 'ঘণ্টা', hoursHint: '৩০ মিনিট ভালো সেশন দৈর্ঘ্য — দরকার হলে বেশি নিন।', lblYourTime: 'আপনার ফ্রি সময়',
   phTime: 'আজ সন্ধ্যা ৭টা', estTotal: 'আনুমানিক মোট:', estNote: '(চূড়ান্ত মূল্য নির্ভর করবে আপনার শিক্ষকের নিজের রেটের ওপর)',
@@ -2097,7 +2129,7 @@ const BN = {
   faqQ4: 'টাইম ব্যাংক কীভাবে কাজ করে?',
   faqA4: 'ফ্রি ক্লাস পড়ালেই টাইম ক্রেডিট আয় হয়: ১ ঘণ্টা = ৬০ মিনিট। এই ক্রেডিট দিয়ে যেসব শিক্ষক টাইম এক্সচেঞ্জে রাজি, তাদের কাছে শিখতে পারবেন। টাকার ক্লাস সবসময় bKash-এ দিতে হয়, টাইম ক্রেডিট দিয়ে নয়।',
   faqQ5: 'microedu-তে কীভাবে পড়াব?',
-  faqA5: 'একবার রেজিস্টার করুন — শেখা ও পড়ানোর জন্য একটাই অ্যাকাউন্ট — তারপর ড্যাশবোর্ড থেকে আপনার পুরো শিক্ষক প্রোফাইল সম্পূর্ণ করুন; প্রতিটি CV ঘর পূরণ করা বাধ্যতামূলক। সেভ হলেই I Need Help সাজেশনের মাধ্যমে শিক্ষার্থীরা আপনাকে খুঁজে পাবে। নিজের রেট নিজে ঠিক করুন: ঘণ্টা হিসেবে, বিডিংয়ে, অথবা সম্পূর্ণ ফ্রি — দামের কোনো সিলিং নেই।',
+  faqA5: 'একবার রেজিস্টার করুন — শেখা ও পড়ানোর জন্য একটাই অ্যাকাউন্ট — তারপর ড্যাশবোর্ড থেকে আপনার পুরো শিক্ষক প্রোফাইল সম্পূর্ণ করুন; প্রতিটি CV ঘর পূরণ করা বাধ্যতামূলক। সেভ হলেই ছাত্ররা তাদের Student ট্যাবের সাজেশনে আপনাকে খুঁজে পাবে। নিজের রেট নিজে ঠিক করুন: ঘণ্টা হিসেবে, বিডিংয়ে, অথবা সম্পূর্ণ ফ্রি — দামের কোনো সিলিং নেই।',
   faqQ6: 'microedu-র সঙ্গে যোগাযোগ করব কীভাবে?',
   faqA6: 'ফোন বা WhatsApp করুন +8801729071571 নম্বরে, অথবা ইমেইল করুন data2decision20@gmail.com-এ। প্রতিটি রিকোয়েস্ট microedu দুই পক্ষ থেকে ফাইনাল করে মিটিংয়ের ব্যবস্থা করে — সাইটে সরাসরি মেসেজ করার কোনো ব্যবস্থা নেই।',
   faqQ7: 'রিকোয়েস্ট পেন্ডিং থেকে গেলে কী হয়?',
