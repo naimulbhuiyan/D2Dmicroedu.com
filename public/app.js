@@ -583,10 +583,23 @@ function renderTeacherCard(t, suggested = false, requestable = true) {
     ${trustLine(t)}
     <div class="chips">${subjects.map(s => `<span class="chip">${esc(s)}</span>`).join('')}${teacherPricing[t.id].acceptsTime ? '<span class="chip time-ex">⏳ Accepts time exchange</span>' : ''}${av && av.today ? `<span class="chip avail-today">🟢 ${esc(L({ en: 'Available today', bn: 'আজ পাওয়া যাবে' }))}</span>` : ''}</div>
     ${av ? `<p class="t-meta">🕒 ${esc(av.text)}${t.cv?.expertise_time ? ' · ' + esc(t.cv.expertise_time) : ''}</p>` : (t.cv?.available_time || t.cv?.expertise_time ? `<p class="t-meta">🕒 ${esc(t.cv.expertise_time || t.cv.available_time)}</p>` : '')}
-    <div class="t-foot">${priceChip(t.cv)}${requestable ? `<button class="btn btn-primary btn-sm" onclick="requestTeacher(${t.id})">Request</button>` : ''}</div>
+    <div class="t-foot">${priceChip(t.cv)}${requestable ? (() => { const run = runningTaskForTeacher(t.id); return run
+      ? `<button class="btn btn-running btn-sm" onclick="goToTask('student', '${esc(run.gid)}')">▶ ${esc(L({ en: 'Running — open task', bn: 'চলমান — কাজ খুলুন' }))}</button>`
+      : `<button class="btn btn-primary btn-sm" onclick="requestTeacher(${t.id})">${esc(L({ en: 'Request', bn: 'রিকোয়েস্ট করুন' }))}</button>`; })() : ''}</div>
   </div>`;
 }
 let suggestedIds = [];
+function runningTaskForTeacher(teacherId) {
+  if (!lastMineData) return null;
+  return (lastMineData.asStudent || []).find(r => r.teacher_id === teacherId && ['Pending', 'Confirm', 'Ongoing'].includes(r.status)) || null;
+}
+/* Re-render visible teacher lists so Request becomes Running at once. */
+function refreshTeacherLists() {
+  const sl = $('searchList');
+  if (sl && sl.innerHTML && $('tSearch') && $('tSearch').value.trim().length >= 2) $('tSearch').dispatchEvent(new Event('input'));
+  const sg = $('suggestList');
+  if (sg && window.lastSuggestTeachers && window.lastSuggestTeachers.length) sg.innerHTML = window.lastSuggestTeachers.map(t => renderTeacherCard(t, true)).join('');
+}
 async function loadTeachers() {
   /* No public teacher list anymore — teacher data is loaded only to power
      the name search on the I Need Help page. Teachers become visible to a
@@ -701,6 +714,7 @@ function renderSuggestions() {
   else if (sort === 'rating') list.sort((a, b) => (Number(b.rating_avg) || 0) - (Number(a.rating_avg) || 0));
   else if (sort === 'classes') list.sort((a, b) => (Number(b.completed) || 0) - (Number(a.completed) || 0));
   suggestedIds = list.map(t => t.id);
+  window.lastSuggestTeachers = list;
   $('suggestList').innerHTML = list.length ? list.map(t => renderTeacherCard(t, true)).join('') : `<p class="muted">${esc(L({ en: 'No teacher matches these filters — try removing one.', bn: 'এই ফিল্টারে কোনো শিক্ষক মিলছে না — একটি ফিল্টার সরিয়ে দেখুন।' }))}</p>`;
   $('suggestActions').classList.toggle('hidden', !list.length);
 }
@@ -864,8 +878,8 @@ function workflowHtml(r, mine, act) {
   else if (isTime) steps.push({ owner: 'student', label: L({ en: 'Pay with time bank', bn: 'টাইম ব্যাংক দিয়ে পেমেন্ট' }), sub: '', st: verified ? 'done' : accepted && !cancelled ? 'now' : 'todo', body: btnRow(act.pay) });
   else steps.push({ owner: 'student', label: L({ en: 'Free class', bn: 'ফ্রি ক্লাস' }), sub: '', st: verified ? 'done' : accepted && !cancelled ? 'now' : 'todo', body: btnRow(act.pay) });
   steps.push({ owner: 'microedu', label: L({ en: 'microedu confirms', bn: 'microedu নিশ্চিত করে' }), sub: isMoney ? (verified ? L({ en: 'Payment verified', bn: 'পেমেন্ট যাচাই হয়েছে' }) : r.trxid ? L({ en: 'Verifying…', bn: 'যাচাই চলছে…' }) : '') : '', st: verified ? 'done' : isMoney && r.trxid ? 'now' : 'todo' });
-  steps.push({ owner: 'both', label: L({ en: 'Class link opens', bn: 'ক্লাস লিংক খোলে' }), sub: fmtT(open), st: done || ended || inWindow ? 'done' : verified && !cancelled ? 'now' : 'todo', body: btnRow(act.join) });
-  steps.push({ owner: 'both', label: L({ en: 'Class session', bn: 'ক্লাস সেশন' }), sub: isNaN(start) ? '' : fmtT(start) + ' → ' + fmtT(end), st: done || ended ? 'done' : inWindow ? 'now' : 'todo', body: btnRow(act.session) });
+  steps.push({ owner: 'both', alwaysOpen: true, label: L({ en: '🎥 Video link — Join Class', bn: '🎥 ভিডিও লিংক — ক্লাসে যোগ দিন' }), sub: fmtT(open), st: done || ended ? 'done' : inWindow || (verified && !cancelled) ? 'now' : 'todo', body: btnRow(act.join) });
+  steps.push({ owner: 'both', alwaysOpen: true, label: L({ en: 'Class session', bn: 'ক্লাস সেশন' }), sub: isNaN(start) ? '' : fmtT(start) + ' → ' + fmtT(end), st: done || ended ? 'done' : inWindow ? 'now' : 'todo', body: btnRow(act.session) });
   steps.push({ owner: 'student', label: T ? L({ en: 'Student marks Done / refund', bn: 'ছাত্র Done / ফেরত চিহ্নিত করেন' }) : L({ en: 'Mark Done / refund', bn: 'Done / ফেরত চিহ্নিত করুন' }), sub: refunded ? L({ en: 'Refunded', bn: 'ফেরত হয়েছে' }) : '', st: done ? 'done' : refunded ? 'bad' : ended ? 'now' : 'todo', body: (act.resolveLine || '') + btnRow(act.done) + (act.refundBox || '') });
   steps.push({ owner: 'microedu', label: T ? L({ en: 'You are paid', bn: 'আপনি পেমেন্ট পান' }) : L({ en: 'Teacher is paid', bn: 'শিক্ষক পেমেন্ট পান' }), sub: done ? (isMoney ? 'BDT ' + r.amount_bdt : isTime ? L({ en: 'Time credited', bn: 'সময় জমা হয়েছে' }) : L({ en: 'Time credit earned', bn: 'টাইম ক্রেডিট পেয়েছেন' })) : '', st: done ? 'done' : refunded ? 'bad' : 'todo' });
   const ownerTag = o => o === 'student' ? '🎓 ' + L({ en: "Student's part", bn: 'ছাত্রের অংশ' })
@@ -877,7 +891,7 @@ function workflowHtml(r, mine, act) {
     const mineStep = s.owner === 'both' || s.owner === mine;
     const hasBody = !!(s.body && s.body.trim());
     const openable = mineStep && hasBody;
-    const isOpen = openable && s.st === 'now';
+    const isOpen = openable && (s.st === 'now' || s.alwaysOpen);
     return `<div class="wf-step ${s.st}${openable ? ' openable' : ''}${isOpen ? ' open' : ''}${!mineStep ? ' locked' : ''}">
       <div class="wf-head"${openable ? ' onclick="wfToggle(this)" role="button" tabindex="0"' : ''}>
         <span class="wf-dot">${s.st === 'done' ? '✓' : s.st === 'bad' ? '✕' : s.st === 'now' ? '●' : '○'}</span>
@@ -1227,6 +1241,7 @@ function guideHtml(side) {
 window.dismissGuide = side => { try { localStorage.setItem('microedu_guide_' + side, '1'); } catch (e) { /* ignore */ } if (lastMineData) renderMine(lastMineData); };
 function renderMine(d) {
   renderRunning(d);
+  refreshTeacherLists();
   setHtml('studentGuide', guideHtml('student'));
   setHtml('teacherGuide', guideHtml('teacher'));
     const render = (r, mine) => {
@@ -1311,7 +1326,7 @@ function renderMine(d) {
       const grp = mine === 'teacher' ? teacherGroup(r) : studentGroup(r);
       const liveNow = (r.status === 'Ongoing' || r.status === 'Confirm') && r.class_start && !sessionEnded(r) && Date.now() >= Date.parse(r.class_start) - 10 * 60000;
       const cardCls = r.status === 'Cancelled' ? 'st-cancel' : r.status === 'Done' ? 'st-done' : grp === 0 ? 'st-action' : liveNow ? 'st-live' : 'st-wait';
-      return `<div class="req-card ${cardCls}" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}${cdChip}${calLine ? '<br>' + calLine : ''}</p>${workflowHtml(r, mine, { accept: stepBtns.accept, pay: stepBtns.pay, join: stepBtns.join, session: stepBtns.session, done: stepBtns.done, payBox, refundBox, resolveLine })}${respLine}${holdLine}<p>${escrowLine(r)}</p>${ext}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}${mine === 'student' && ['Done', 'Cancelled'].includes(r.status) ? rebookBox(r) : ''}</div>`;
+      return `<div class="req-card ${cardCls}" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}${cdChip}${calLine ? '<br>' + calLine : ''}</p>${stepBtns.join.length ? `<div class="join-direct">🎥 <b>${L({ en: 'Video link is ready', bn: 'ভিডিও লিংক তৈরি' })}</b><p style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 2px">${stepBtns.join.join('')}</p></div>` : ''}${workflowHtml(r, mine, { accept: stepBtns.accept, pay: stepBtns.pay, join: stepBtns.join, session: stepBtns.session, done: stepBtns.done, payBox, refundBox, resolveLine })}${respLine}${holdLine}<p>${escrowLine(r)}</p>${ext}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}${mine === 'student' && ['Done', 'Cancelled'].includes(r.status) ? rebookBox(r) : ''}</div>`;
     };
     const studentEmpty = `<div class="empty-cta"><p>🎓 <b>${L({ en: 'No classes yet.', bn: 'এখনো কোনো ক্লাস নেই।' })}</b> ${L({ en: 'Tell us what you need help with — microedu will suggest the right teacher for you.', bn: 'কীসে সাহায্য দরকার বলুন — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করবে।' })}</p><p><button type="button" class="btn btn-primary" onclick="scrollToFind()">${L({ en: 'Find a teacher →', bn: 'শিক্ষক খুঁজুন →' })}</button></p></div>`;
     const teacherEmpty = `<div class="empty-cta"><p>📩 <b>${L({ en: 'No requests yet.', bn: 'এখনো কোনো রিকোয়েস্ট নেই।' })}</b> ${L({ en: 'Students find you from their Student tab — complete subjects and level help you appear in their suggestions.', bn: 'ছাত্ররা তাদের Student ট্যাব থেকে আপনাকে খুঁজে পান — বিষয় ও লেভেল সম্পূর্ণ থাকলে সাজেশনে আসবেন।' })}</p><p><button class="btn btn-primary" type="button" onclick="editTeacherProfile()">${L({ en: 'Check my teacher profile', bn: 'আমার শিক্ষক প্রোফাইল দেখুন' })}</button></p></div>`;
@@ -1887,7 +1902,10 @@ async function initClassroom() {
       const d = await api('/api/requests/join', { method: 'POST', body: JSON.stringify({ gid }) });
       const room = String(d.class_link || '').replace(/^https?:\/\/meet\.jit\.si\//, '');
       const src = `https://meet.jit.si/${room}#config.disableDeepLinking=true&config.prejoinPageEnabled=false`;
-      set('crBody', `<iframe id="crFrame" src="${esc(src)}" allow="camera; microphone; fullscreen; display-capture; autoplay; clipboard-write" allowfullscreen></iframe><p class="muted">${L({ en: 'The class runs right here in your browser — no app to install. If camera or microphone does not start, allow permission when the browser asks.', bn: 'ক্লাস এখানেই ব্রাউজারে চলছে — কোনো অ্যাপ ইনস্টল করতে হবে না। ক্যামেরা বা মাইক্রোফোন না চললে ব্রাউজারের অনুমতি দিন।' })} <a href="${esc(src)}" target="_blank" rel="noopener">${L({ en: 'Open in a new tab instead', bn: 'নতুন ট্যাবে খুলুন' })}</a> · <a href="devicetest" target="_blank" rel="noopener">${L({ en: 'Test camera & mic', bn: 'ক্যামেরা ও মাইক পরীক্ষা করুন' })}</a></p><p style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn btn-ghost btn-sm" href="dashboard">${L({ en: 'Leave class (you can rejoin while time remains)', bn: 'ক্লাস ছাড়ুন (সময় থাকলে আবার যোগ দিতে পারবেন)' })}</a><button class="btn btn-ghost btn-sm" type="button" onclick="crExtend15('${esc(gid)}')">⏱️ ${L({ en: 'Need +15 min', bn: '+১৫ মিনিট দরকার' })}</button><button class="btn btn-ghost btn-sm" type="button" onclick="document.getElementById('crProblem').classList.toggle('hidden')">🆘 ${L({ en: 'Problem?', bn: 'সমস্যা?' })}</button></p><div id="crProblem" class="hidden"><textarea id="crProblemNote" rows="3" placeholder="${L({ en: 'What is the problem? (e.g. teacher has not joined, sound is broken)', bn: 'সমস্যাটি কী? (যেমন: শিক্ষক যোগ দেননি, শব্দ আসছে না)' })}"></textarea><p><button class="btn btn-primary btn-sm" type="button" onclick="crProblemGo('${esc(gid)}')">${L({ en: 'Report to microedu now', bn: 'এখনই microedu-কে জানান' })}</button></p></div><div class="msg" id="crMsg"></div>`);
+      const modNote = mine === 'teacher'
+        ? `<div class="card guide-card" style="margin-bottom:12px"><b>👩‍🏫 ${L({ en: 'Teacher: to start the class, tap “Log-in” in the video box and sign in with Google once. Then the class opens for both.', bn: 'শিক্ষক: ক্লাস শুরু করতে ভিডিও বাক্সে “Log-in” চাপুন এবং Google দিয়ে একবার সাইন ইন করুন। তারপর দুজনের জন্যই ক্লাস খুলবে।' })}</b></div>`
+        : `<div class="card guide-card" style="margin-bottom:12px"><b>🎓 ${L({ en: 'Student: please wait here — your teacher is starting the class. It will open automatically.', bn: 'ছাত্র: এখানে অপেক্ষা করুন — শিক্ষক ক্লাস শুরু করছেন। নিজে থেকেই খুলবে।' })}</b></div>`;
+      set('crBody', modNote + `<iframe id="crFrame" src="${esc(src)}" allow="camera; microphone; fullscreen; display-capture; autoplay; clipboard-write" allowfullscreen></iframe><p class="muted">${L({ en: 'The class runs right here in your browser — no app to install. If camera or microphone does not start, allow permission when the browser asks.', bn: 'ক্লাস এখানেই ব্রাউজারে চলছে — কোনো অ্যাপ ইনস্টল করতে হবে না। ক্যামেরা বা মাইক্রোফোন না চললে ব্রাউজারের অনুমতি দিন।' })} <a href="${esc(src)}" target="_blank" rel="noopener">${L({ en: 'Open in a new tab instead', bn: 'নতুন ট্যাবে খুলুন' })}</a> · <a href="devicetest" target="_blank" rel="noopener">${L({ en: 'Test camera & mic', bn: 'ক্যামেরা ও মাইক পরীক্ষা করুন' })}</a></p><p style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn btn-ghost btn-sm" href="dashboard">${L({ en: 'Leave class (you can rejoin while time remains)', bn: 'ক্লাস ছাড়ুন (সময় থাকলে আবার যোগ দিতে পারবেন)' })}</a><button class="btn btn-ghost btn-sm" type="button" onclick="crExtend15('${esc(gid)}')">⏱️ ${L({ en: 'Need +15 min', bn: '+১৫ মিনিট দরকার' })}</button><button class="btn btn-ghost btn-sm" type="button" onclick="document.getElementById('crProblem').classList.toggle('hidden')">🆘 ${L({ en: 'Problem?', bn: 'সমস্যা?' })}</button></p><div id="crProblem" class="hidden"><textarea id="crProblemNote" rows="3" placeholder="${L({ en: 'What is the problem? (e.g. teacher has not joined, sound is broken)', bn: 'সমস্যাটি কী? (যেমন: শিক্ষক যোগ দেননি, শব্দ আসছে না)' })}"></textarea><p><button class="btn btn-primary btn-sm" type="button" onclick="crProblemGo('${esc(gid)}')">${L({ en: 'Report to microedu now', bn: 'এখনই microedu-কে জানান' })}</button></p></div><div class="msg" id="crMsg"></div>`);
       if (d.closes_at) startTimer(d.closes_at);
     } catch (e) {
       if (e.data && e.data.reason === 'too_early' && req && req.class_start) {

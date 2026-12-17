@@ -869,3 +869,7 @@ footer{background:linear-gradient(165deg,#07333c,#082228 55%,#0b0e11)}
 .running-list{display:grid;gap:8px;margin-top:12px}
 .running-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:#fff;border:1.5px solid var(--border);border-radius:14px;padding:12px 14px;font:inherit;cursor:pointer;min-height:60px}
 .running-row:hover{border-color:var(--teal)}
+.btn-running{background:#0d8291;color:#fff;border:1.5px solid #0d8291;font-weight:800}
+.btn-running:hover{background:#095e6b}
+.join-direct{background:#fff4e8;border:1.5px solid #f6c48b;border-radius:14px;padding:14px 16px;margin:12px 0}
+.join-direct .btn-orange{font-size:16px;padding:12px 22px}
