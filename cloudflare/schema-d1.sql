@@ -172,3 +172,5 @@ CREATE TABLE IF NOT EXISTS class_problems (
   person_id INTEGER NOT NULL, note TEXT,
   created_at TEXT DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);

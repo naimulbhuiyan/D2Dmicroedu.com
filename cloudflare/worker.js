@@ -206,7 +206,8 @@ const MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL, text TEXT NOT NULL, gid TEXT, is_read INTEGER DEFAULT 0, created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS subscribers (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS favourites (person_id INTEGER NOT NULL, teacher_id INTEGER NOT NULL, created_at TEXT DEFAULT (datetime('now')), PRIMARY KEY (person_id, teacher_id))`,
-  `CREATE TABLE IF NOT EXISTS class_problems (id INTEGER PRIMARY KEY AUTOINCREMENT, gid TEXT NOT NULL, person_id INTEGER NOT NULL, note TEXT, created_at TEXT DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS class_problems (id INTEGER PRIMARY KEY AUTOINCREMENT, gid TEXT NOT NULL, person_id INTEGER NOT NULL, note TEXT, created_at TEXT DEFAULT (datetime('now')))` ,
+  `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`,
   'ALTER TABLE cv_details ADD COLUMN avail_days TEXT',
   'ALTER TABLE cv_details ADD COLUMN avail_start TEXT',
   'ALTER TABLE cv_details ADD COLUMN avail_end TEXT',
@@ -649,6 +650,30 @@ async function timeBalance(db, id) {
 }
 
 /* ---------- routes (same contract as server/server.js) ---------- */
+
+
+/* Daily.co video: one private room per task, token per person, no
+   login for student/teacher, screen share inside. Key set by admin. */
+async function dailyJoin(db, me, r, closesAt) {
+  const row = await db.prepare("SELECT value FROM settings WHERE key='daily_api_key'").first().catch(() => null);
+  const key = row && row.value;
+  if (!key) return null;
+  const name = 'microedu-' + String(r.gid).replace(/[^a-zA-Z0-9]/g, '');
+  const exp = Math.floor((closesAt ? Date.parse(closesAt) : Date.now() + 3600000) / 1000) + 1800;
+  const H = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key };
+  let roomUrl = null;
+  const cr = await fetch('https://api.daily.co/v1/rooms', { method: 'POST', headers: H, body: JSON.stringify({ name, privacy: 'private', properties: { exp, max_participants: 2, enable_screenshare: true, enable_chat: true, eject_at_room_exp: true } }) });
+  if (cr.ok) roomUrl = (await cr.json()).url;
+  else {
+    const gr = await fetch('https://api.daily.co/v1/rooms/' + name, { headers: H });
+    if (gr.ok) roomUrl = (await gr.json()).url;
+  }
+  if (!roomUrl) return null;
+  const tr = await fetch('https://api.daily.co/v1/meeting-tokens', { method: 'POST', headers: H, body: JSON.stringify({ properties: { room_name: name, user_name: me.name || 'microedu member', is_owner: me.id === r.teacher_id, exp } }) });
+  if (!tr.ok) return null;
+  const token = (await tr.json()).token;
+  return roomUrl + '?t=' + token;
+}
 
 const routes = {
   /* Self-initialisation: creates the (empty) tables if they do not exist.
@@ -1131,6 +1156,8 @@ const routes = {
   /* Secure join: the link itself is returned only to this booking's own
      student or teacher, only once the class is confirmed, and only inside
      the booked time window. It is never listed anywhere. */
+
+
   'POST /api/requests/join': async (request, db) => {
     const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
     const b = await body(request);
@@ -1155,7 +1182,11 @@ const routes = {
     }
     const w = joinWindow(r);
     if (!w.ok) return send({ error: w.reason === 'too_early' ? 'Too early \u2014 the class link opens 10 minutes before class time' : 'This class time is over \u2014 ask microedu for an extension', reason: w.reason }, 403);
-    return send({ class_link: r.class_link, closes_at: w.closes_at || null }, 200);
+    try {
+      const daily = await dailyJoin(db, me, r, w.closes_at);
+      if (daily) return send({ provider: 'daily', class_link: daily, closes_at: w.closes_at || null }, 200);
+    } catch (e) { /* fall back to Jitsi */ }
+    return send({ provider: 'jitsi', class_link: r.class_link, closes_at: w.closes_at || null }, 200);
   },
 
   /* Extra time: a participant asks, microedu (site owner, member #1) approves. */
@@ -1171,6 +1202,28 @@ const routes = {
     await db.prepare("UPDATE tuition_requests SET extension_status='Requested', extension_minutes=? WHERE gid=?").bind(mins, r.gid).run();
     const updated = await db.prepare('SELECT * FROM tuition_requests WHERE gid=?').bind(r.gid).first();
     return send({ request: stripLink(updated) }, 200);
+  },
+
+  'GET /api/admin/video': async (request, db) => {
+    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
+    if (me.id !== 1) return send({ error: 'microedu admin only' }, 403);
+    const row = await db.prepare("SELECT value FROM settings WHERE key='daily_api_key'").first().catch(() => null);
+    return send({ daily_set: !!(row && row.value), hint: row && row.value ? '…' + String(row.value).slice(-4) : '' }, 200);
+  },
+  'POST /api/admin/video': async (request, db) => {
+    const me = await auth(request, db); if (!me) return send({ error: 'Sign in required' }, 401);
+    if (me.id !== 1) return send({ error: 'microedu admin only' }, 403);
+    const b = await body(request);
+    const key = String(b.key || '').trim();
+    await db.prepare('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)').run();
+    if (key) {
+      const test = await fetch('https://api.daily.co/v1/rooms?limit=1', { headers: { Authorization: 'Bearer ' + key } });
+      if (!test.ok) return send({ error: 'Daily rejected this key — check and paste again' }, 400);
+      await db.prepare("INSERT INTO settings (key, value) VALUES ('daily_api_key', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(key).run();
+    } else {
+      await db.prepare("DELETE FROM settings WHERE key='daily_api_key'").run();
+    }
+    return send({ ok: true, daily_set: !!key }, 200);
   },
 
   'GET /api/extensions': async (request, db) => {

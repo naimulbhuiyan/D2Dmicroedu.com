@@ -395,7 +395,7 @@ function showProfile(p, cv) {
   prefillDetailsForm(p);
   wirePhoto(p);
   fillPlans();
-  if (p.id === 1) { hideEl('adminCard', false); loadExtensions(); loadPwResets(); loadVerify(); loadSubscribers(); }
+  if (p.id === 1) { hideEl('adminCard', false); loadExtensions(); loadPwResets(); loadVerify(); loadSubscribers(); loadVideoAdmin(); }
   const isTeacher = !!(cv && Number(cv.teacher_ready || 0));
   const appear = p.photo_mode === 'anonymous' ? '🕶️ Anonymous (public lists hide your name & photo)'
     : p.photo_mode === 'group' ? '👥 Group' + (p.group_name ? ': ' + esc(p.group_name) : '')
@@ -1238,6 +1238,28 @@ function guideHtml(side) {
     <ol class="guide-steps">${steps.map(([n, t]) => `<li><span>${n}</span> ${esc(t)}</li>`).join('')}</ol>
     <p><button class="btn btn-ghost btn-sm" type="button" onclick="dismissGuide('${side}')">${esc(L({ en: 'Got it, hide this', bn: 'বুঝেছি, এটি লুকান' }))}</button></p></div>`;
 }
+async function loadVideoAdmin() {
+  const el = $('videoAdmin'); if (!el) return;
+  try {
+    const d = await api('/api/admin/video');
+    el.innerHTML = d.daily_set
+      ? `<p>✅ <b>Daily video is ON</b> (key ${esc(d.hint)}) — students & teachers enter directly, no login. Screen share inside class.</p>
+         <p><button class="btn btn-ghost btn-sm" type="button" onclick="saveVideoKey('')">Turn off (back to Jitsi)</button></p><div class="msg" id="videoMsg"></div>`
+      : `<p class="muted">Video now uses Jitsi (teacher must log in with Google each class). To switch to <b>direct entry, no login</b>:</p>
+         <ol class="guide-steps">
+           <li><span>1️⃣</span> Go to <a href="https://dashboard.daily.co/signup" target="_blank" rel="noopener"><b>dashboard.daily.co/signup</b></a> — free signup, <b>no card</b>. Do NOT add any card later.</li>
+           <li><span>2️⃣</span> In Daily dashboard, open <b>Developers → API keys</b>, copy the key.</li>
+           <li><span>3️⃣</span> Paste it here and tap Save. Done — every class gets its own private room.</li>
+         </ol>
+         <p style="display:flex;gap:8px;flex-wrap:wrap"><input id="dailyKey" type="password" placeholder="Paste Daily API key" style="flex:1;min-width:200px">
+         <button class="btn btn-primary btn-sm" type="button" onclick="saveVideoKey(document.getElementById('dailyKey').value)">Save & turn ON</button></p>
+         <div class="msg" id="videoMsg"></div>`;
+  } catch (e) { el.innerHTML = '<p class="muted">' + esc(e.message) + '</p>'; }
+}
+window.saveVideoKey = async key => {
+  try { await api('/api/admin/video', { method: 'POST', body: JSON.stringify({ key }) }); loadVideoAdmin(); }
+  catch (e) { const m = $('videoMsg'); if (m) m.textContent = '❌ ' + e.message; }
+};
 window.dismissGuide = side => { try { localStorage.setItem('microedu_guide_' + side, '1'); } catch (e) { /* ignore */ } if (lastMineData) renderMine(lastMineData); };
 function renderMine(d) {
   renderRunning(d);
@@ -1900,9 +1922,12 @@ async function initClassroom() {
   const tryJoin = async () => {
     try {
       const d = await api('/api/requests/join', { method: 'POST', body: JSON.stringify({ gid }) });
+      const isDaily = d.provider === 'daily';
       const room = String(d.class_link || '').replace(/^https?:\/\/meet\.jit\.si\//, '');
-      const src = `https://meet.jit.si/${room}#config.disableDeepLinking=true&config.prejoinPageEnabled=false`;
-      const modNote = mine === 'teacher'
+      const src = isDaily ? d.class_link : `https://meet.jit.si/${room}#config.disableDeepLinking=true&config.prejoinPageEnabled=false`;
+      const modNote = isDaily
+        ? `<div class="card guide-card" style="margin-bottom:12px"><b>🎥 ${L({ en: 'Direct entry — no login needed. Screen share button is inside the video box.', bn: 'সরাসরি ঢুকুন — লগইন লাগবে না। স্ক্রিন শেয়ার বোতাম ভিডিও বাক্সের ভিতরে আছে।' })}</b></div>`
+        : mine === 'teacher'
         ? `<div class="card guide-card" style="margin-bottom:12px"><b>👩‍🏫 ${L({ en: 'Teacher: to start the class, tap “Log-in” in the video box and sign in with Google once. Then the class opens for both.', bn: 'শিক্ষক: ক্লাস শুরু করতে ভিডিও বাক্সে “Log-in” চাপুন এবং Google দিয়ে একবার সাইন ইন করুন। তারপর দুজনের জন্যই ক্লাস খুলবে।' })}</b></div>`
         : `<div class="card guide-card" style="margin-bottom:12px"><b>🎓 ${L({ en: 'Student: please wait here — your teacher is starting the class. It will open automatically.', bn: 'ছাত্র: এখানে অপেক্ষা করুন — শিক্ষক ক্লাস শুরু করছেন। নিজে থেকেই খুলবে।' })}</b></div>`;
       set('crBody', modNote + `<iframe id="crFrame" src="${esc(src)}" allow="camera; microphone; fullscreen; display-capture; autoplay; clipboard-write" allowfullscreen></iframe><p class="muted">${L({ en: 'The class runs right here in your browser — no app to install. If camera or microphone does not start, allow permission when the browser asks.', bn: 'ক্লাস এখানেই ব্রাউজারে চলছে — কোনো অ্যাপ ইনস্টল করতে হবে না। ক্যামেরা বা মাইক্রোফোন না চললে ব্রাউজারের অনুমতি দিন।' })} <a href="${esc(src)}" target="_blank" rel="noopener">${L({ en: 'Open in a new tab instead', bn: 'নতুন ট্যাবে খুলুন' })}</a> · <a href="devicetest" target="_blank" rel="noopener">${L({ en: 'Test camera & mic', bn: 'ক্যামেরা ও মাইক পরীক্ষা করুন' })}</a></p><p style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn btn-ghost btn-sm" href="dashboard">${L({ en: 'Leave class (you can rejoin while time remains)', bn: 'ক্লাস ছাড়ুন (সময় থাকলে আবার যোগ দিতে পারবেন)' })}</a><button class="btn btn-ghost btn-sm" type="button" onclick="crExtend15('${esc(gid)}')">⏱️ ${L({ en: 'Need +15 min', bn: '+১৫ মিনিট দরকার' })}</button><button class="btn btn-ghost btn-sm" type="button" onclick="document.getElementById('crProblem').classList.toggle('hidden')">🆘 ${L({ en: 'Problem?', bn: 'সমস্যা?' })}</button></p><div id="crProblem" class="hidden"><textarea id="crProblemNote" rows="3" placeholder="${L({ en: 'What is the problem? (e.g. teacher has not joined, sound is broken)', bn: 'সমস্যাটি কী? (যেমন: শিক্ষক যোগ দেননি, শব্দ আসছে না)' })}"></textarea><p><button class="btn btn-primary btn-sm" type="button" onclick="crProblemGo('${esc(gid)}')">${L({ en: 'Report to microedu now', bn: 'এখনই microedu-কে জানান' })}</button></p></div><div class="msg" id="crMsg"></div>`);
