@@ -157,52 +157,44 @@
             <div id="studentGuide"></div>
             <div class="card narrow" id="findTeacherCard">
           <h3 data-i18n="findTeacherTitle">🔍 Find a teacher</h3>
-          <p class="muted" data-i18n="findTeacherSub">Tell us what you need help with, select a teacher — your request is sent to the teacher and appears in a new tab under My classes below. You can learn with up to 3 teachers at a time, one task per teacher.</p>
+          <p class="muted" data-i18n="findTeacherSub">Select level + subject, choose a teacher, click Request. Max 3 teachers at a time.</p>
           <p class="muted hidden" id="findTeacherFull"><b data-i18n="findTeacherFull">You already have 3 teachers — delete a teacher tab below first, then select a new teacher.</b></p>
           <div class="card request-card">
         <h3 data-i18n="reqCardTitle">What do you need help with?</h3>
         <div class="row">
-          <div><label data-i18n="lblLevel">Level</label><input id="qLevel" placeholder="e.g. Class 9"></div>
-          <div><label data-i18n="lblSubject">Subject</label><input id="qSubject" placeholder="e.g. Math"></div>
+          <div><label data-i18n="lblLevel">Level</label>
+            <select id="qLevel">
+              <option value="">— Select level —</option>
+              <option>Class 6</option><option>Class 7</option><option>Class 8</option>
+              <option>Class 9</option><option>Class 10</option><option>SSC</option>
+              <option>HSC</option><option>Honours</option><option>Masters</option>
+              <option>PhD</option><option>Professional</option>
+            </select></div>
+          <div><label data-i18n="lblSubject">Subject</label>
+            <select id="qSubject" onchange="document.getElementById('qSubjectOtherWrap').classList.toggle('hidden', this.value!=='Other')">
+              <option value="">— Select subject —</option>
+              <option>Math</option><option>English</option><option>Bangla</option>
+              <option>Statistics</option><option>Physics</option><option>Chemistry</option>
+              <option>Biology</option><option>ICT</option><option>Accounting</option>
+              <option>Finance</option><option>Economics</option><option>Other</option>
+            </select></div>
         </div>
-        <p class="muted" style="margin:12px 0 6px" data-i18n="levelChipsLabel">Tap your level — or type your own:</p>
-        <div class="chips" id="levelChips">
-          <button type="button" class="chip" onclick="setLevel('Class 6')">Class 6</button>
-          <button type="button" class="chip" onclick="setLevel('Class 7')">Class 7</button>
-          <button type="button" class="chip" onclick="setLevel('Class 8')">Class 8</button>
-          <button type="button" class="chip" onclick="setLevel('Class 9')">Class 9</button>
-          <button type="button" class="chip" onclick="setLevel('Class 10')">Class 10</button>
-          <button type="button" class="chip" onclick="setLevel('SSC')">SSC</button>
-          <button type="button" class="chip" onclick="setLevel('HSC')">HSC</button>
-          <button type="button" class="chip" onclick="setLevel('Honours')">Honours</button>
-          <button type="button" class="chip" onclick="setLevel('Masters')">Masters</button>
-          <button type="button" class="chip" onclick="setLevel('PhD')">PhD</button>
-          <button type="button" class="chip" onclick="setLevel('Professional')">Professional</button>
-        </div>
-        <p class="muted" style="margin:12px 0 6px" data-i18n="helpChipsLabel">Tap a subject — or type your own:</p>
-        <div class="chips" id="subjectChips">
-          <button type="button" class="chip" onclick="setSubject('Math')">Math · গণিত</button>
-          <button type="button" class="chip" onclick="setSubject('English')">English · ইংরেজি</button>
-          <button type="button" class="chip" onclick="setSubject('Statistics')">Statistics · পরিসংখ্যান</button>
-          <button type="button" class="chip" onclick="setSubject('Physics')">Physics · পদার্থবিজ্ঞান</button>
-          <button type="button" class="chip" onclick="setSubject('Chemistry')">Chemistry · রসায়ন</button>
-          <button type="button" class="chip" onclick="setSubject('Biology')">Biology · জীববিজ্ঞান</button>
-          <button type="button" class="chip" onclick="setSubject('ICT')">ICT · তথ্য প্রযুক্তি</button>
-          <button type="button" class="chip" onclick="setSubject('Accounting')">Accounting · হিসাববিজ্ঞান</button>
-        </div>
+        <div id="qSubjectOtherWrap" class="hidden"><label>Your subject</label><input id="qSubjectOther" placeholder="e.g. SPSS, Research method"></div>
         <div class="row">
           <div><label data-i18n="lblChapter">Chapter</label><input id="qChapter" placeholder="e.g. Chapter 5"></div>
           <div><label data-i18n="lblTopic">Topic</label><input id="qTopic" placeholder="e.g. Algebra — exam next week"></div>
         </div>
-        <p class="muted" style="margin:8px 0 0" data-i18n="helpExample">Example: Class 9 Math, Chapter 5, Algebra — exam next week</p>
-        <p class="muted" style="margin:4px 0 0" data-i18n="helpWaiting">Teachers usually reply within a few hours. microedu finalises the class with both sides.</p>
-        <div class="row">
-          <div><label data-i18n="lblHours">Hours</label><input id="qHours" type="number" value="0.5" min="0.5" step="0.5"><small class="muted" data-i18n="hoursHint">30 minutes is a good session length — choose more if you need.</small></div>
-          <div><label data-i18n="lblYourTime">Your available time</label><input id="qTime" data-i18n-ph="phTime" placeholder="Today 7pm"></div>
+        <label data-i18n="lblHours">Class length</label>
+        <div class="radio-pills" id="qHoursPills">
+          <label><input type="radio" name="qHoursRadio" value="0.5" checked> 30 min</label>
+          <label><input type="radio" name="qHoursRadio" value="1"> 1 hour</label>
+          <label><input type="radio" name="qHoursRadio" value="1.5"> 1.5 hour</label>
+          <label><input type="radio" name="qHoursRadio" value="2"> 2 hour</label>
         </div>
+        <input id="qHours" type="hidden" value="0.5">
         <div class="row">
           <div><label data-i18n="lblClassTime">Class date &amp; time</label><input id="qStart" type="datetime-local"></div>
-          <div><label>&nbsp;</label><p class="muted" style="margin:0" data-i18n="joinNote">The class link stays hidden — you and your teacher enter with the Join Class button, only at this time.</p></div>
+          <div><label data-i18n="lblYourTime">Your available time</label><input id="qTime" data-i18n-ph="phTime" placeholder="Today 7pm"></div>
         </div>
         <p class="total-line"><span data-i18n="estTotal">Estimated total:</span> <b id="qTotal">BDT 500</b> <span class="muted" data-i18n="estNote">(final amount uses your teacher's own rate)</span></p>
         <p><button class="btn btn-orange btn-lg" type="button" id="suggestBtn" data-i18n="suggestBtn">✨ Suggest teachers for me</button></p>
@@ -267,14 +259,23 @@
         <div id="teacherSummary" class="hidden"></div>
         <div id="teacherFormWrap">
         <form id="teacherForm">
-          <div class="row"><div><label data-i18n="lblEducation">Education *</label><input id="tEducation" required data-i18n-ph="phEducation" placeholder="Masters Completed / Honors Completed"></div>
+          <div class="row"><div><label data-i18n="lblEducation">Education *</label><select id="tEducation" required>
+              <option value="">— Select —</option><option>SSC</option><option>HSC</option>
+              <option>Honours running</option><option>Honours completed</option>
+              <option>Masters running</option><option>Masters completed</option>
+              <option>PhD running</option><option>PhD completed</option><option>Professional</option>
+            </select></div>
           <div><label data-i18n="lblUniversity">University / Institution *</label><input id="tUniversity" required data-i18n-ph="phUniversity" placeholder="University of Dhaka"></div></div>
           <div class="row"><div><label data-i18n="lblProfession">Profession *</label><input id="tProfession" required data-i18n-ph="phProfession" placeholder="Teacher / Student / Engineer"></div>
           <div><label data-i18n="lblPosition">Position</label><input id="tPosition" data-i18n-ph="phPosition" placeholder="Lecturer, SSC candidate…"></div></div>
           <div class="row"><div><label data-i18n="lblExperience">Experience *</label><input id="tExperience" required data-i18n-ph="phExperience" placeholder="5 years teaching"></div>
           <div><label data-i18n="lblSpeciality">Speciality / Skills *</label><input id="tSpeciality" required data-i18n-ph="phSpeciality" placeholder="Statistics, Excel, English"></div></div>
           <div class="row"><div><label data-i18n="lblSubjects">Subjects *</label><input id="tSubjects" required data-i18n-ph="phSubjects" placeholder="Statistics, Excel"></div>
-          <div><label data-i18n="lblLevelCv">Level *</label><input id="tLevel" required data-i18n-ph="phLevelCv" placeholder="Honors / HSC / SSC"></div></div>
+          <div><label data-i18n="lblLevelCv">Level I teach *</label><select id="tLevel" required>
+              <option value="">— Select —</option><option>Class 6-8</option><option>Class 9-10 / SSC</option>
+              <option>HSC</option><option>Honours</option><option>Masters</option>
+              <option>PhD</option><option>Professional</option><option>All levels</option>
+            </select></div></div>
           <div class="row"><div><label data-i18n="lblAddress">Address *</label><input id="tAddress" required data-i18n-ph="phAddress" placeholder="District, Division"></div>
           <div><label data-i18n="lblAvail">Days I can teach</label>
             <div class="day-picker" id="tAvailDays">
@@ -289,10 +290,21 @@
             <div class="avail-times"><span data-i18n="availFrom">From</span> <input type="time" id="tAvailStart" value="18:00"> <span data-i18n="availTo">to</span> <input type="time" id="tAvailEnd" value="22:00"></div>
             <input id="tAvail" type="hidden">
           </div></div>
-          <div class="row"><div><label data-i18n="lblPricing">How will you charge?</label><select id="tPricing"><option value="hourly" data-i18n="priceHourly">Hourly rate</option><option value="bidding" data-i18n="priceBidding">Bidding (students offer a price)</option><option value="free" data-i18n="priceFree">Free service</option></select></div>
+          <div class="row"><div><label data-i18n="lblPricing">How will you charge?</label>
+            <div class="radio-pills" id="tPricingPills">
+              <label><input type="radio" name="tPricingRadio" value="hourly" checked> Hourly</label>
+              <label><input type="radio" name="tPricingRadio" value="bidding"> Bidding</label>
+              <label><input type="radio" name="tPricingRadio" value="free"> Free</label>
+            </div>
+            <select id="tPricing" class="hidden"><option value="hourly">Hourly rate</option><option value="bidding">Bidding</option><option value="free">Free service</option></select></div>
           <div><label id="tRateLabel" data-i18n="lblRate">Rate (BDT / hour)</label><input id="tRate" type="number" value="500" min="0"></div></div>
           <label data-i18n="lblExpTime">Expertise-wise time</label><textarea id="tExpTime" rows="2" data-i18n-ph="phExpTime" placeholder="Statistics: Sat–Thu 6–8pm · Excel: Friday 10am–12pm"></textarea>
-          <label class="checkline"><input type="checkbox" id="tTimeEx"> <span data-i18n="timeExLabel">I accept time exchange — students can pay me with their time-bank credit, and my free teaching earns me time credit</span></label>
+          <label>Accept time exchange? (students pay with time credit)</label>
+          <div class="radio-pills" id="tTimeExPills">
+            <label><input type="radio" name="tTimeExRadio" value="yes"> Yes</label>
+            <label><input type="radio" name="tTimeExRadio" value="no" checked> No</label>
+          </div>
+          <input type="checkbox" id="tTimeEx" class="hidden">
           <div><label data-i18n="lblCvFile">CV file (file name is stored)</label><input id="tFile" type="file"></div>
           <p><button class="btn btn-primary" type="submit" data-i18n="saveTeacherBtn">Save my teacher profile</button></p>
           <div class="msg" id="teacherMsg"></div>

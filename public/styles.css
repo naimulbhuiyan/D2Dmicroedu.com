@@ -873,3 +873,29 @@ footer{background:linear-gradient(165deg,#07333c,#082228 55%,#0b0e11)}
 .btn-running:hover{background:#095e6b}
 .join-direct{background:#fff4e8;border:1.5px solid #f6c48b;border-radius:14px;padding:14px 16px;margin:12px 0}
 .join-direct .btn-orange{font-size:16px;padding:12px 22px}
+
+/* ---------- smart clean compact (18 Dec 2026): small font, tidy ---------- */
+body{font-size:15px;line-height:1.55}
+h1{font-size:40px} h2{font-size:30px} h3{font-size:18px}
+.section{padding:56px 0}
+.card{padding:20px}
+.btn{padding:9px 16px;font-size:14.5px}
+.btn-lg{padding:12px 22px;font-size:15.5px}
+input,select,textarea{font-size:15px;padding:10px 12px}
+label{font-size:13.5px;margin:10px 0 5px}
+.muted{font-size:13.5px}
+.dash-tabs button{font-size:15px;min-height:44px;padding:10px}
+.eng-tab{font-size:14px}
+.wf-step{font-size:14px}
+.radio-pills{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 4px}
+.radio-pills label{display:inline-flex;align-items:center;gap:6px;border:1.5px solid var(--border);border-radius:999px;padding:8px 14px;margin:0;cursor:pointer;font-weight:700;background:#fff}
+.radio-pills label:has(input:checked){background:var(--teal);color:#fff;border-color:var(--teal)}
+.radio-pills input{accent-color:var(--teal);width:16px;height:16px;padding:0}
+.request-card{margin-top:14px}
+.guide-steps{font-size:14px;gap:7px}
+@media (max-width:760px){
+  body{font-size:14.5px}
+  h1{font-size:30px} h2{font-size:24px}
+  .card{padding:16px}
+  .radio-pills label{padding:9px 13px;min-height:42px}
+}

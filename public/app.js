@@ -75,7 +75,12 @@ async function copyText(txt, btn) {
 window.copyText = copyText;
 /* Subject chips on I Need Help (1.3): one tap fills the subject with
    its English name, because matching runs against English CVs. */
-window.setSubject = v => { const s = $('qSubject'); if (s) { s.value = v; saveHelpDraft(); s.focus(); } };
+window.setSubject = v => { const s = $('qSubject'); if (s) { s.value = v; saveHelpDraft(); } };
+function qSubjectVal() {
+  const s = $('qSubject'); if (!s) return '';
+  if (s.value === 'Other') return ($('qSubjectOther') && $('qSubjectOther').value.trim()) || 'Other';
+  return s.value;
+}
 window.setLevel = v => { const el = $('qLevel'); if (el) el.value = v; };
 /* Fill the bKash sender number from the signed-in member's profile
    (1.4) — only into boxes the member has not typed in yet. */
@@ -216,7 +221,8 @@ function prefillTeacherForm(cv) {
   document.querySelectorAll('#tAvailDays input').forEach(c => { c.checked = days.includes(c.value); });
   if (cv.avail_start && $('tAvailStart')) $('tAvailStart').value = cv.avail_start;
   if (cv.avail_end && $('tAvailEnd')) $('tAvailEnd').value = cv.avail_end;
-  if (cv.pricing_type && $('tPricing')) $('tPricing').value = cv.pricing_type;
+  if (cv.pricing_type && $('tPricing')) { $('tPricing').value = cv.pricing_type; document.querySelectorAll('input[name=tPricingRadio]').forEach(r => { r.checked = r.value === cv.pricing_type; }); }
+  document.querySelectorAll('input[name=tTimeExRadio]').forEach(r => { r.checked = (r.value === 'yes') === !!Number(cv.accepts_time_exchange || 0); });
   if (cv.rate_bdt_per_hour && $('tRate')) $('tRate').value = cv.rate_bdt_per_hour;
   if ($('tTimeEx')) $('tTimeEx').checked = !!Number(cv.accepts_time_exchange || 0);
 }
@@ -723,7 +729,7 @@ on('suggestBtn', 'onclick', async () => {
   const btn = $('suggestBtn'); const old = btn.textContent;
   btn.disabled = true; btn.textContent = '⏳ Finding your teachers…';
   try {
-    const qs = new URLSearchParams({ level: $('qLevel').value, subject: $('qSubject').value, chapter: $('qChapter').value, topic: $('qTopic').value });
+    const qs = new URLSearchParams({ level: $('qLevel').value, subject: qSubjectVal(), chapter: $('qChapter').value, topic: $('qTopic').value });
     const d = await api('/api/suggest?' + qs.toString());
     window.lastSuggestions = d.teachers;
     $('suggestTitle').classList.remove('hidden');
@@ -739,7 +745,7 @@ on('suggestBtn', 'onclick', async () => {
    restored on load, and cleared only when the form is sent/saved. */
 const HELP_DRAFT_KEY = 'microedu_help_draft';
 const TEACHER_DRAFT_KEY = 'microedu_teacher_draft';
-const HELP_FIELDS = ['qLevel', 'qSubject', 'qChapter', 'qTopic', 'qHours', 'qTime', 'qStart'];
+const HELP_FIELDS = ['qLevel', 'qSubject', 'qSubjectOther', 'qChapter', 'qTopic', 'qHours', 'qTime', 'qStart'];
 const TEACHER_FIELDS = ['tEducation', 'tUniversity', 'tProfession', 'tPosition', 'tExperience', 'tSpeciality', 'tSubjects', 'tLevel', 'tAddress', 'tAvail', 'tRate', 'tExpTime'];
 function saveHelpDraft() {
   if (!$('qSubject')) return;
@@ -784,7 +790,7 @@ HELP_FIELDS.forEach(id => { const el = $(id); if (el) { el.addEventListener('inp
 
 /* ---------- the three ways to send a request (no open direct requests) ---------- */
 function helpPayload(teacher_id) {
-  return { teacher_id, level: $('qLevel').value, subject: $('qSubject').value, chapter: $('qChapter').value, topic: $('qTopic').value, hours: $('qHours').value, available_time: $('qTime').value, class_start: $('qStart').value ? new Date($('qStart').value).toISOString() : null };
+  return { teacher_id, level: $('qLevel').value, subject: qSubjectVal(), chapter: $('qChapter').value, topic: $('qTopic').value, hours: $('qHours').value, available_time: $('qTime').value, class_start: $('qStart').value ? new Date($('qStart').value).toISOString() : null };
 }
 async function sendRequests(ids) {
   if (!ids.length) return msg($('bulkMsg'), 'Tap "Suggest teachers for me" first.', false);
@@ -806,7 +812,7 @@ on('tSearch', 'oninput', () => {
 });
 window.requestTeacher = async id => {
   const info = teacherPricing[id] || { pricing: 'hourly', rate: 500, acceptsTime: false };
-  const payload = { teacher_id: id, level: $('qLevel').value, subject: $('qSubject').value, chapter: $('qChapter').value, topic: $('qTopic').value, hours: $('qHours').value, available_time: $('qTime').value, class_start: $('qStart').value ? new Date($('qStart').value).toISOString() : null };
+  const payload = { teacher_id: id, level: $('qLevel').value, subject: qSubjectVal(), chapter: $('qChapter').value, topic: $('qTopic').value, hours: $('qHours').value, available_time: $('qTime').value, class_start: $('qStart').value ? new Date($('qStart').value).toISOString() : null };
   if (info.pricing === 'bidding') {
     const offer = prompt('This teacher works by bidding. Your offer for the whole class (BDT):', info.rate);
     if (offer === null) return;
@@ -1348,7 +1354,7 @@ function renderMine(d) {
       const grp = mine === 'teacher' ? teacherGroup(r) : studentGroup(r);
       const liveNow = (r.status === 'Ongoing' || r.status === 'Confirm') && r.class_start && !sessionEnded(r) && Date.now() >= Date.parse(r.class_start) - 10 * 60000;
       const cardCls = r.status === 'Cancelled' ? 'st-cancel' : r.status === 'Done' ? 'st-done' : grp === 0 ? 'st-action' : liveNow ? 'st-live' : 'st-wait';
-      return `<div class="req-card ${cardCls}" id="req-${esc(r.gid)}"><p><b>GID: ${esc(r.gid)}</b> · ${esc(r.subject)} — ${esc(r.topic)}${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}${cdChip}${calLine ? '<br>' + calLine : ''}</p>${stepBtns.join.length ? `<div class="join-direct">🎥 <b>${L({ en: 'Video link is ready', bn: 'ভিডিও লিংক তৈরি' })}</b><p style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 2px">${stepBtns.join.join('')}</p></div>` : ''}${workflowHtml(r, mine, { accept: stepBtns.accept, pay: stepBtns.pay, join: stepBtns.join, session: stepBtns.session, done: stepBtns.done, payBox, refundBox, resolveLine })}${respLine}${holdLine}<p>${escrowLine(r)}</p>${ext}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}${mine === 'student' && ['Done', 'Cancelled'].includes(r.status) ? rebookBox(r) : ''}</div>`;
+      return `<div class="req-card ${cardCls}" id="req-${esc(r.gid)}"><p><b>${esc(r.subject)} — ${esc(r.topic)}</b>${details ? `<br>${details}` : ''}<br>${r.hours} hr × BDT ${r.rate_bdt_per_hour} = <b>BDT ${r.amount_bdt}</b>${who}${sent}${when}${cdChip}${calLine ? '<br>' + calLine : ''}</p>${stepBtns.join.length ? `<div class="join-direct">🎥 <b>${L({ en: 'Video link is ready', bn: 'ভিডিও লিংক তৈরি' })}</b><p style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 2px">${stepBtns.join.join('')}</p></div>` : ''}${workflowHtml(r, mine, { accept: stepBtns.accept, pay: stepBtns.pay, join: stepBtns.join, session: stepBtns.session, done: stepBtns.done, payBox, refundBox, resolveLine })}${respLine}${holdLine}<p>${escrowLine(r)}</p>${ext}${rateBox}${btns.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap">${btns.join('')}</p>` : ''}${mine === 'student' && ['Done', 'Cancelled'].includes(r.status) ? rebookBox(r) : ''}</div>`;
     };
     const studentEmpty = `<div class="empty-cta"><p>🎓 <b>${L({ en: 'No classes yet.', bn: 'এখনো কোনো ক্লাস নেই।' })}</b> ${L({ en: 'Tell us what you need help with — microedu will suggest the right teacher for you.', bn: 'কীসে সাহায্য দরকার বলুন — microedu আপনার জন্য সঠিক শিক্ষক সাজেস্ট করবে।' })}</p><p><button type="button" class="btn btn-primary" onclick="scrollToFind()">${L({ en: 'Find a teacher →', bn: 'শিক্ষক খুঁজুন →' })}</button></p></div>`;
     const teacherEmpty = `<div class="empty-cta"><p>📩 <b>${L({ en: 'No requests yet.', bn: 'এখনো কোনো রিকোয়েস্ট নেই।' })}</b> ${L({ en: 'Students find you from their Student tab — complete subjects and level help you appear in their suggestions.', bn: 'ছাত্ররা তাদের Student ট্যাব থেকে আপনাকে খুঁজে পান — বিষয় ও লেভেল সম্পূর্ণ থাকলে সাজেশনে আসবেন।' })}</p><p><button class="btn btn-primary" type="button" onclick="editTeacherProfile()">${L({ en: 'Check my teacher profile', bn: 'আমার শিক্ষক প্রোফাইল দেখুন' })}</button></p></div>`;
@@ -2233,6 +2239,11 @@ function bindLangToggle() {
   const lt = $('langToggle');
   if (lt && !lt.dataset.bound) { lt.dataset.bound = '1'; lt.addEventListener('click', () => applyLang(curLang() === 'bn' ? 'en' : 'bn')); }
 }
+document.addEventListener('change', e => {
+  if (e.target.name === 'qHoursRadio' && $('qHours')) { $('qHours').value = e.target.value; saveHelpDraft(); if (typeof calcTotal === 'function') calcTotal(); }
+  if (e.target.name === 'tPricingRadio' && $('tPricing')) $('tPricing').value = e.target.value;
+  if (e.target.name === 'tTimeExRadio' && $('tTimeEx')) $('tTimeEx').checked = e.target.value === 'yes';
+});
 bindLangToggle();
 document.addEventListener('DOMContentLoaded', bindLangToggle);
 /* Frozen tab bar sits exactly under the sticky header, any screen. */
